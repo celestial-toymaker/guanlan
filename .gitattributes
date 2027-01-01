@@ -11,3 +11,4 @@
 *.zip binary
 *.woff2 binary
 *.png binary
+*.gz binary

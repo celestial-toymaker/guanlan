@@ -5,6 +5,7 @@ import {contractBoard,machine} from './machine.js'
 import {contractPrice,dayChange} from './pricing.js'
 import {table} from './rating.js'
 import {validBook,quoteTime,shortlist,optionRows,sideName} from './option-analysis.js'
+import {optionAccount} from './option-net.js'
 import {opportunity,optionFacts,expirySection} from './option-view.js'
 let selected='',asset='BTC',side='call',expiry=0,target=10,example=false,busy=false
 let exportSet=null
@@ -45,7 +46,8 @@ export async function openPage(ctx){
   selected=requested.id;asset=requested.asset;side=requested.side;expiry=requested.expiry;example=false
   if([5,10,20].includes(st.target))target=st.target
  }
- exportSet={quotes,hist}
+ const account=optionAccount(st.account)
+ exportSet={quotes,hist,account}
  const demo=example||!active.length
  const head=optionModes(demo?'example':'crypto',catalog.items.filter(t=>t.offers>0).length)
  const reload=btn('quoteRefresh',busy?'正在更新…':'更新报价','refresh-cw','',busy?'disabled':'')
@@ -65,7 +67,7 @@ export async function openPage(ctx){
  const dates=[...new Set(all.map(q=>q.expiry))].sort((a,b)=>a-b)
  if(!dates.includes(expiry))expiry=dates[0]
  const base=all.find(q=>q.expiry===expiry)
- const group=shortlist(all,hist[asset],base,target/100)
+ const group=shortlist(all,hist[asset],base,target/100,0,now,account)
  const chosen=group.rows.find(a=>a.q.id===selected)||group.pick||group.rows[0]
  const q=chosen.q
  main.innerHTML=head+`<div class="stack">${missing}
@@ -90,8 +92,8 @@ export async function openPage(ctx){
 export async function action(a,b,ctx){
  const v=b.dataset.value
  if(a==='optionCSV'&&exportSet){
-  const {quotes,hist}=exportSet
-  csvFile('观澜-期权收益试算-'+iso(Math.max(...quotes.map(q=>q.timestamp))),optionRows(quotes,hist));return
+  const {quotes,hist,account}=exportSet
+  csvFile('观澜-'+(account?'税后':'')+'期权收益试算-'+iso(Math.max(...quotes.map(q=>q.timestamp))),optionRows(quotes,hist,Date.now(),account));return
  }
  if(a==='quoteRefresh'&&!busy){
   busy=true;b.disabled=true;b.textContent='正在更新…'

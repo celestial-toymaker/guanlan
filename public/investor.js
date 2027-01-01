@@ -11,12 +11,12 @@ const roles=['个人投资者','专业投资者','机构投资者']
 const accounts=['当地券商海外账户','当地证券账户','美国券商账户','香港券商账户','银行托管账户']
 const identities=['美国人士','非美国人士']
 const selection=(name,label,choices,v,empty='未指定')=>`<label class="field">${label}<select name="${name}">${opt({'':empty,...Object.fromEntries(choices.map(s=>[s,s]))},v)}</select></label>`
-export function identityForm(p){
+export function identityForm(p,tax=null){
  const name=identityFields.map(k=>p[k]).filter(Boolean).join(' · ')
  return `<details class="identityBox" ${name?'open':''}><summary>我的身份 <small id="identityStatus">${name?'已填写':'选填'}</small></summary>
- <div class="pairFields">${selection('region','税务居民所在地',regions,p.region)}${selection('role','投资者类型',roles,p.role)}</div>
+ <div class="pairFields">${tax?'<div class="field">税务居民所在地<b>'+esc(p.region)+'</b></div>':selection('region','税务居民所在地',regions,p.region)}${selection('role','投资者类型',roles,p.role)}</div>
  ${selection('account','持有渠道',accounts,p.account)}
- ${selection('us','美国人士身份',identities,p.us)}
+ ${tax?'<div class="between"><span>'+esc(p.us)+' · 来自税费设置</span><button type="button" data-do="tax" class="btn ghost">调整税费</button></div>':selection('us','美国人士身份',identities,p.us)}
  <p class="hint">按实际开通的市场选择。只用当地证券账户时，下面只筛选当地上市的证券。这里不记录姓名或账号。</p></details>`
 }
 // A domestic-only choice narrows the universe. Never infer additional trading permissions.
@@ -37,9 +37,9 @@ export function investorScope(p){
  if(p.role==='个人投资者')notes.push('按个人账户试算，只用本次可投资的金额。')
  if(p.role==='机构投资者')notes.push('机构账户还要核对内部授权、可买产品和单项额度。')
  if(p.role==='专业投资者')notes.push('专业投资者也按同一套损失上限计算，不增加杠杆。')
- if(p.region)notes.push('按'+p.region+'税务居民记录，结果为税前金额。')
+ if(p.region)notes.push(p.net?'按'+p.region+'税费设置计算到手金额。':'按'+p.region+'税务居民记录，结果为税前金额。')
  if(p.us==='美国人士')notes.push('持有美国证券时，按账户要求核对美国纳税身份和申报资料。')
- if(p.us==='非美国人士'&&allowed.includes('US'))notes.push('美股分红到账前可能扣税，实际到手金额请看券商记录。')
+ if(!p.net&&p.us==='非美国人士'&&allowed.includes('US'))notes.push('美股分红到账前可能扣税，实际到手金额请看券商记录。')
  return {allowed,notes}
 }
 export function optionsAccess(p){

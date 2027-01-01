@@ -1,4 +1,5 @@
 import {listedBook,listedEntry,listedExpiry,listedEven,listedProblem,listedReplay} from './listed-analysis.js'
+import {personalOption,cashOutcome,optionColumns,optionValues,optionAccount} from './option-net.js'
 // Deribit BTC/ETH USD wealth convention: acquire the premium
 // at the quoted index, convert the expiry proceeds at the delivery index.
 export const DAY=86400000
@@ -101,16 +102,42 @@ export function quoteScores(q,scenario,hist){
   {name:'未来投资价值',score:100*scenario.received/(scenario.received+scenario.cost)},
   {name:'交易便利性',score:100/(1+spread(q)/.02)}]
 }
-export function assess(q,history,magnitude,extra=0,now=Date.now()){
- const scenario=outcome(q,direction(q)*magnitude,extra)
- const hist=replay(q,history,extra),even=breakEven(q,extra)
- const problem=quoteProblem(q,now)||(!hist?.ready?(q.listed?'标的历史不足 12 段或已过期':'结算记录不足 12 段或已过期'):'')||
-  (even==null||scenario.profit<=0?'按这次涨跌幅不能盈利':'')
- return {q,scenario,hist,even,problem,spread:spread(q),scores:quoteScores(q,scenario,hist)}
+export function resultAt(a,move){
+ const raw=outcome(a.q,move,a.position?.extra||0)
+ return cashOutcome(a.position,raw)
 }
-export function shortlist(quotes,history,base,magnitude,extra=0,now=Date.now()){
+const memo=new WeakMap()
+function replayOnce(q,history,extra){
+ if(!history)return null
+ let cache=memo.get(history)
+ if(!cache){cache=new WeakMap();memo.set(history,cache)}
+ let item=cache.get(q)
+ if(!item||item.extra!==extra){item={extra,result:replay(q,history,extra)};cache.set(q,item)}
+ return item.result
+}
+export function assess(q,history,magnitude,extra=0,now=Date.now(),account=null){
+ let scenario=outcome(q,direction(q)*magnitude,extra)
+ let hist=account?replayOnce(q,history,extra):replay(q,history,extra),even=null,position=null,overBudget=false
+ if(account){
+  const net=personalOption(account,q,hist,price=>expiryResult(q,price,extra),scenario,extra)
+  if(net.error)return {q,scenario:null,hist:null,even:null,problem:net.error,netIssue:net.error,spread:spread(q),
+   scores:quoteScores(q,{received:0,cost:1},null).map((s,i)=>i===3?s:{...s,score:null})}
+  ;({position,scenario,hist,even,overBudget}=net)
+ }else even=breakEven(q,extra)
+ const problem=quoteProblem(q,now)||(overBudget?'最小一笔已超过账户本金':'')||(!hist?.ready?(q.listed?'标的历史不足 12 段或已过期':'结算记录不足 12 段或已过期'):'')||
+  (even==null||scenario.profit<=0?'按这次涨跌幅不能盈利':'')
+ const scores=quoteScores(q,scenario,hist)
+ if(account){
+  scores[0]={name:'过去表现',score:hist?.ready?100*hist.wins/hist.n:null}
+  const received=Math.max(0,scenario.received)
+  scores[2].score=100*received/(received+scenario.cost)
+ }
+ return {q,scenario,hist,even,problem,spread:spread(q),scores,...(account?{position,overBudget}:{})}
+}
+export function shortlist(quotes,history,base,magnitude,extra=0,now=Date.now(),account=null){
+ const profile=optionAccount(account)
  const rows=quotes.filter(q=>validBook(q)&&q.asset===base.asset&&q.side===base.side&&q.expiry===base.expiry)
-  .map(q=>assess(q,history,magnitude,extra,now))
+  .map(q=>assess(q,history,magnitude,extra,now,profile))
  const latest=Math.max(...rows.map(x=>x.q.timestamp))
  for(const item of rows)if(latest-item.q.timestamp>300000&&!item.problem)item.problem='与同组最新报价相差超过 5 分钟'
  // Avoid rewarding an extreme quoted return for a contract with very little
@@ -122,17 +149,22 @@ export function shortlist(quotes,history,base,magnitude,extra=0,now=Date.now()){
 }
 
 // One calculation path for the live comparison, browser export and portable snapshot.
-export function optionRows(books,history,now=Date.now()){
+export function optionRows(books,history,now=Date.now(),account=null){
+ account=optionAccount(account)
  const valid=books.filter(q=>!q.listed&&validBook(q))
  const rows=[['合约','方向','报价时间 UTC','到期时间 UTC','标的现价 USD','行权价 USD','卖价（标的币）','买价（标的币）','卖方数量','最小份数','买入交易费 USD','最小一笔总成本 USD','回本结算价 USD','假设标的涨跌%','到期结算价 USD','交割费 USD','到期收款 USD','净盈亏 USD','净收益率%（不年化）','标的不动时净收益率%','最多损失 USD','每段天数','历史段数','盈利段数','全损段数','历史试算中位数%','历史试算均值%','删去最好一段均值%','过去表现分','风险控制分','未来投资价值分','交易便利性分','组内比较值','同组优先','未入选或限制','报价来源','合约规格','指数结算记录']]
+ if(account){
+  rows[0]=rows[0].map(k=>k.replace('最小一笔总成本','最小一笔需准备').replace('到期收款','税后收款').replace('净盈亏','税后净盈亏').replace('净收益率','税后净收益率').replace('最多损失','到期无收款时损失'))
+  rows[0].push(...optionColumns)
+ }
  const number=v=>Number.isFinite(v)?+v.toFixed(8):''
  const pc=v=>Number.isFinite(v)?number(100*v):''
  const groups=new Map(valid.map(q=>[[q.asset,q.side,q.expiry].join('/'),q]))
  for(const q of groups.values())for(const target of [.05,.10,.20]){
-  const {rows:choices,pick}=shortlist(valid,history[q.asset],q,target,0,now)
+  const {rows:choices,pick}=shortlist(valid,history[q.asset],q,target,0,now,account)
   for(const a of choices){
-   const {q:v,scenario:s,hist:h,even}=a,m=v.min
-   rows.push([v.id,sideName(v),quoteTime(v.timestamp),quoteTime(v.expiry),v.S,v.K,v.ask,v.bid,v.askSize,m,number(m*s.fee),number(m*s.cost),number(even),pc(s.move),number(s.terminal),number(m*s.delivery),number(m*s.received),number(m*s.profit),pc(s.roi),pc(outcome(v,0).roi),number(m*s.cost),h?.length,h?.n,h?.wins,h?.zeros,pc(h?.median),pc(h?.average),pc(h?.withoutBest),...a.scores.map(x=>number(x.score)),number(a.merit),pick===a?'是':'否',a.problem||(!a.merit?'历史样本未留住本金':pick===a?'':'组内有更合适的合约'),v.url,v.spec,h?.url])
+   const {q:v,scenario,hist:h,even}=a,m=v.min,s=scenario||{...entry(v),cost:null,move:target*direction(v),terminal:v.S*(1+target*direction(v))}
+   rows.push([v.id,sideName(v),quoteTime(v.timestamp),quoteTime(v.expiry),v.S,v.K,v.ask,v.bid,v.askSize,m,number(m*s.fee),scenario?number(m*s.cost):'',number(even),pc(s.move),number(s.terminal),number(m*s.delivery),number(m*s.received),number(m*s.profit),pc(s.roi),scenario?pc(resultAt(a,0).roi):'',scenario?number(m*s.cost):'',h?.length,h?.n,h?.wins,h?.zeros,pc(h?.median),pc(h?.average),pc(h?.withoutBest),...a.scores.map(x=>number(x.score)),number(a.merit),pick===a?'是':'否',a.problem||(!a.merit?'历史样本未留住本金':pick===a?'':'组内有更合适的合约'),v.url,v.spec,h?.url,...(account?optionValues(a):[])])
   }
  }
  return rows

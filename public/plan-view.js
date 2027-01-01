@@ -2,6 +2,7 @@ import {$,esc,fmt,signed,prices,pct,positive,tag,metric,amountDigits,day,kv,exte
 import {goals,judgeAxes,judgeWeights,distance,weightNames,providers} from './joint.js'
 import {resize,lines,legend,cleanPlots} from './charts.js'
 import {table} from './rating.js'
+import {feeNames} from './net-view.js'
 const judgeName=c=>c.trials.every(t=>t.provider==='openai')?'GPT ':'模型'
 const modelLabel=t=>providers[t.provider]+' · '+t.model
 const exact=p=>x=>prices(x,p.currency,amountDigits(p.currency))
@@ -15,9 +16,34 @@ function moneyDifference(v,format,subject='平均盈亏'){
  if(Math.abs(v)<1e-7)return subject+'相同'
  return subject+(v>0?'高 ':'低 ')+format(Math.abs(v))
 }
+function explainFees(a,b,p){
+ if(!p.net)return ''
+ const v=k=>(a.net?.[k]||0)-(b.net?.[k]||0)
+ const f=exact(p),costs=v('costs'),tax=v('tax')
+ return `扣款前平均盈亏${delta(v('gross'),f,'高','低')}，过程费用${delta(costs,f)}，税款${delta(tax,f)}。`
+}
+function planStatement(a,p,c){
+ if(!p.net)return ''
+ const z=a.net,f=exact(p)
+ if(!z)return `<p class="hint">保留 ${f(p.amount)} 现金，假设暂不转入账户，不收取本次投资的费用。</p>`
+ const rows=Object.entries(feeNames).filter(([k])=>z.fees[k]>0)
+ const total=kv('税后可取',f(z.balance))
+ const dates=c.dates
+ return `<div class="netStatement">
+ <div class="between"><h3>每段平均到手金额</h3>${tag('同一账户 · '+c.days+' 天')}</div>
+ <div class="metrics">${metric('平均可取回',f(z.balance),pct(a.average*100/p.amount),positive(a.average))}
+ ${metric('扣款前盈亏',f(z.gross),'含现金分配 '+f(z.dividends))}${metric('过程费用',f(z.costs),'从入金到取回') }${metric('税款',f(z.tax),'含券商已扣')}</div>
+ <details><summary>查看平均费用、税款和每段到账金额</summary><div class="txBreak"><div>
+ ${rows.map(([k,n])=>kv(n,f(z.fees[k]))).join('')}${kv('过程费用合计',f(z.costs))}</div><div>
+ ${kv('派息预扣',f(z.withheld))}${kv('卖出预扣',f(z.prepaid))}${kv('分红补税',f(z.dividend))}${kv('卖出补税',f(z.capital))}
+ ${kv('税款合计',f(z.tax))}${total}</div></div>
+ <p>每段重新从 ${f(p.amount)} 开始，使用今天的持仓数量和费率。表中前 ${c.train} 段算平均值。${c.holdout?'后 '+c.holdout+' 段用来检查。':''}</p>
+ ${table(['过去这段行情','用途','扣款前盈亏','过程费用','税款','税后可取','净回报'],z.records.map((r,i)=>[day(dates[i].start)+' 至 '+day(dates[i].end),i<c.train?'筛选':'检查',f(r.gross),f(r.costs),f(r.tax),f(r.balance),pct(100*a.pnl[i]/p.amount)]))}
+ </details></div>`
+}
 function balanceExplanation(a,b,p){
  const f=exact(p),bad=a.tail-b.tail
- const avg=moneyDifference(a.average-b.average,f)
+ const avg=moneyDifference(a.average-b.average,f,p.net?'平均税后盈亏':'平均盈亏')
  const tail=Math.abs(bad)<1e-7?'最差一成的平均亏损相同':'在最差的一成行情里，平均'+delta(bad,f,'多亏','少亏')
  return avg+'，'+tail+'。'
 }
@@ -86,7 +112,7 @@ export function reasonPanel(plan,p){
   }
   else if(gain<0&&active)margin+='计入模型加分后，这份方案排在前面。'
   else if(Math.abs(gain)<.005&&!active)margin+='按坏行情亏损、压力损失、费用和期权成本依次比较。'
-  sentence=prefix+balanceExplanation(a,b,p)+margin
+  sentence=prefix+balanceExplanation(a,b,p)+explainFees(a,b,p)+margin
  }
  const has=stats.withOption>0
  const total=`比较了 ${fmt(stats.compared,0)} 份不同的配法${has?'，含期权的有 '+fmt(stats.withOption,0)+' 份，涉及 '+fmt(stats.qualifiedContracts,0)+' 份合约':''}。`
@@ -96,9 +122,9 @@ export function reasonPanel(plan,p){
  return `<div class="jointReason">
  <div class="between"><h3>${esc(title)}</h3>${tag(active?judgeName(c)+'参与选仓':goals[c.goal][0],'blue')}</div>
  <p>${total}${sentence}</p>
- <div class="metrics outcomeMetrics">${metric('每段平均盈亏',f(a.average),c.train+' 段 · 每段约 '+c.days+' 天',positive(a.average))}${metric('最差一成平均亏损',f(a.tail),'以整笔资金计算')}${metric('压力测试亏损',f(a.stress),'可接受 '+f(p.limit))}</div>
+ <div class="metrics outcomeMetrics">${metric(p.net?'每段平均净盈亏':'每段平均盈亏',f(a.average),c.train+' 段 · 每段约 '+c.days+' 天',positive(a.average))}${metric('最差一成平均亏损',f(a.tail),'以整笔资金计算')}${metric('压力测试亏损',f(a.stress),'可接受 '+f(p.limit))}</div>
  ${!c.cash?`<p class="${a.losses>c.train/2?'loss':'hint'}">${record}${a.median<0&&a.average>0?'平均数为正，主要靠少数几次大赚。':''}</p>`:''}
- ${optionContribution(a,p)}
+ ${planStatement(a,p,c)}${optionContribution(a,p)}
  ${a.check!==null?`<p class="hint">另留最近 ${c.holdout} 段检查。首选平均盈亏 ${f(a.check)}${b?'，'+esc(nameOf(other))+'为 '+f(b.check):''}。这几段没有参与盈亏打分。</p>`:''}
  <p class="hint">用当前成本和过去的行情试算，每段从同一笔本金开始。${p.term!=='short'?'持有期决定资产范围和风险观察期，这里只比较首段。':''}实际损失可能更大。</p>
  ${declined}${p.judge!=='rules'&&c.why?`<p class="hint">${esc(c.why)}</p>`:''}
@@ -118,11 +144,11 @@ export function allocationRing(positions,p){
  ${arcs}<text x="100" y="95" text-anchor="middle" font-size="13" fill="#69788c">投入比例</text><text x="100" y="122" text-anchor="middle" fill="#162742" font-weight="650" font-size="22">${pct(items.filter(v=>v.q||v.x).reduce((s,v)=>s+v.value,0)/p.amount*100,1,false)}</text></svg>
  <div class="ringRows">${items.map(v=>`<div title="${esc(v.name)} · ${f(v.value)}"><i class="assetDot" style="background:${v.color}"></i><span>${esc(typeOf(v))}</span><b>${pct(v.portion,2,false)}</b></div>`).join('')}</div></div>`
 }
-const itemName=x=>x==='cash'?'现金':x==='fees'?'买入费用':x
+const itemName=(x,p)=>x==='cash'?'现金':x==='fees'?(p.net?'入金和买入费用':'买入费用'):x
 function positionsDiff(a,b,p){
  const names=new Set([...Object.keys(a.weights),...Object.keys(b.weights)])
  const f=exact(p)
- const rows=[...names].map(k=>[itemName(k),a.weights[k]||0,b.weights[k]||0])
+ const rows=[...names].map(k=>[itemName(k,p),a.weights[k]||0,b.weights[k]||0])
  rows.sort((x,y)=>Math.abs(y[1]-y[2])-Math.abs(x[1]-x[2]))
  return table(['持仓','首选金额','备选金额','首选多或少'],rows.map(([s,x,y])=>[esc(s),f(x*p.amount),f(y*p.amount),`<span class="${positive(x-y)}">${f((x-y)*p.amount)}</span>`]))
 }
@@ -130,17 +156,18 @@ function boardDetails(c,p,v){
  const a=c.cash?cashLine(c):c.winner.summary,b=v.summary,f=exact(p)
  const parts=[[a,'本次方案'],[b,nameOf(v)]]
  const stats=[
-  ['每段平均盈亏',x=>x.average],['盈亏中位数',x=>x.median],['最差一成平均亏损',x=>x.tail],['压力测试亏损',x=>x.stress],
+  ...(p.net?[["平均扣款前盈亏",x=>x.net?.gross||0],['平均过程费用',x=>x.net?.costs||0],['平均税款',x=>x.net?.tax||0],['平均税后可取',x=>p.amount+x.average]]:[]),
+  [p.net?'每段平均净盈亏':'每段平均盈亏',x=>x.average],['盈亏中位数',x=>x.median],['最差一成平均亏损',x=>x.tail],['压力测试亏损',x=>x.stress],
   ['调整后平均盈亏',x=>x.robust],['风险扣减额',x=>x.tail*goals[c.goal][1]],
-  ['买入费用',x=>x.fees],['期权成本',x=>x.debit],...(c.holdout?[['留出时段平均盈亏',x=>x.check]]:[])]
- return `<p class="compareIntro">和「${esc(nameOf(v))}」相比，${esc(holdingChanges(a,b,p))}${balanceExplanation(a,b,p)}</p>
+  [p.net?'其中入金和买入费用':'买入费用',x=>x.fees],['期权成本',x=>x.debit],...(c.holdout?[['留出时段平均盈亏',x=>x.check]]:[])]
+ return `<p class="compareIntro">和「${esc(nameOf(v))}」相比，${esc(holdingChanges(a,b,p))}${balanceExplanation(a,b,p)}${explainFees(a,b,p)}</p>
  <p class="hint">${breakdown(a,b,p,c.goal)}</p>
  <div class="scroll"><table class="dataTable comparisonMoney"><thead><tr><th>比较项</th><th>本次方案</th><th>${esc(nameOf(v))}</th><th>相差</th></tr></thead>
  <tbody>${stats.map(([s,fn])=>`<tr><td>${s}</td><td>${f(fn(a))}</td><td>${f(fn(b))}</td><td>${f(fn(a)-fn(b))}</td></tr>`).join('')}
  <tr><td>规则分</td>${[a.utility,b.utility,a.utility-b.utility].map(r=>`<td>${fmt(scale(r,p))}</td>`).join('')}</tr>
  </tbody></table></div>
  <details><summary>两份方案的买入金额</summary>${positionsDiff(a,b,p)}<p class="hint">${esc(a.label)}　/　${esc(b.label)}。按最小交易单位取整。</p></details>
- <h3 class="blockHead">同一段行情下的账户盈亏</h3>
+ <h3 class="blockHead">同一段行情下的账户${p.net?'税后净盈亏':'盈亏'}</h3>
  ${legend(parts.map(([,name],i)=>({name,color:i?'#8796b2':colors[0]})))}
  <div class="plot" id="accountScenarios"></div>
  <p class="hint">每个点都从 ${f(p.amount)} 开始，横轴标出每段的结束日。${c.holdout?'浅色区域的记录只用来检查。':''}${a.option||b.option?'期权用今天的卖价买入，按当时标的的涨跌幅算到期收款，不续买。':''}图里是逐段的盈亏，不能连乘成实际回报。</p>`
@@ -174,7 +201,7 @@ function judgePanel(c,p){
  const tiebreak=tied&&pair&&first.pick!==last.pick&&best.votes.includes(1)&&second.votes.includes(1)&&best.utilityBp-second.utilityBp>=.005
   ?first.pick+' 和 '+last.pick+' 各得 1 分首选加分。'+best.label+' 的规则分高 '+fmt(best.utilityBp-second.utilityBp)+' 分，所以排在前面。':''
  const diff=pair?distance(...c.trials.map(v=>group.find(t=>t.label===v.label).summary),p):null
- const signalsTable=signals.map(([key,label,unit])=>[label+(unit==='每万'?' · 每万本金':''),...group.map(r=>fmt(r.summary.evidence[key])+(unit==='每万'?'':unit))])
+ const signalsTable=signals.map(([key,label,unit])=>[(p.net&&key==='feeBp'?'平均过程费用':label)+(unit==='每万'?' · 每万本金':''),...group.map(r=>fmt(r.summary.evidence[key])+(unit==='每万'?'':unit))])
  return `<div class="gptReview"><h3>${judgeName(c)}对入围方案的判断</h3>
  ${factorItems}
  <p class="hint">${diff?'分别看两个模型选出的组合，'+(diff.capital<1e-10?'持仓与金额相同。':'需要调整本金的 '+pct(diff.capital*100,2,false)+'。'):''}${edge.capital>1e-10?'与只按规则相比，需调整本金的 '+pct(edge.capital*100,2,false)+'。':'最终持仓与只按规则时一致。'}</p>
@@ -196,7 +223,8 @@ function mathPanel(c,p){
  const reasons=Object.entries(s.rejected).map(([k,n])=>kv(esc(k),fmt(n,0)+' 份')).join('')
  return `<details class="mathCriteria"><summary>计算步骤和筛选范围 · ${c.rule}</summary>
  <p>从 ${s.baskets} 组不同的现货名单出发，比较分散波动、平均分配和给高分资产多分一些钱等做法。按最小交易单位取整，扣除买入费用。先比较 ${fmt(s.coarse,0)} 份不同的持仓，再在靠前的方案里调整两项之间的金额，多算了 ${fmt(s.refined,0)} 份。每次都核对总资金和亏损上限。</p>
- ${s.seen?`<p>本轮核对 ${fmt(s.seen,0)} 份合约。${s.qualifiedContracts} 份有足够报价、预算和同步记录。${s.withOption} 份方案买入期权，${s.withoutOption} 份不买。${s.required?'你要求持有期权，不含期权的方案仅用作对照。':''}期权按卖方报价计成本，到期按标的实际涨跌试算，先到期的收款留作现金。证券期权用同日汇率的相对变化折算，数字货币期权按美元计算并固定换汇比例。</p>${reasons}`:''}
+ ${s.seen?`<p>本轮核对 ${fmt(s.seen,0)} 份合约。${s.qualifiedContracts} 份有足够报价、预算和同步记录。${s.withOption} 份方案买入期权，${s.withoutOption} 份不买。${s.required?'你要求持有期权，不含期权的方案仅用作对照。':''}期权按卖方报价计成本，到期按标的实际涨跌试算，先到期的收款留作现金。${p.net?'所有外币收款按这段行情的相对汇率变化折回。':'证券期权用同日汇率的相对变化折算，数字货币期权按美元计算并固定换汇比例。'}</p>${reasons}`:''}
+ ${p.net?'<p>每段沿用实际涨跌和每笔派息占买价的比例，换算到本次买入价。按当前计税年度和剩余额度，把符合条件的盈亏合并。买卖、每笔分红、换汇、融资及持有成本分别算。入金、账户固定费和出金只扣一次。买入费用已包含在过程费用里。现金不计利息。</p>':''}
  <p>取 ${day(c.dates[0].start)} 至 ${day(c.dates.at(-1).end)} 的共同记录。每段 ${c.days} 天，按期末当天或之前最近的有效报价取值，最多回溯 5 天。${c.train} 段参与打分，${c.holdout} 段留作检查。名单和报价来自本期，因此不能当成过去真实买入的业绩。</p>
  <p>为了少受几次大涨影响，把赚得最多的 5% 按紧接着那一段的盈亏计算，不足一段向上取整。再看前后两半，取表现较弱的一半。调整后的平均盈亏只向下修正，取这两个结果的中点，最高不超过第一步的结果。</p>
  <p>按「${g[0]}」比较。最差一成的平均亏损每增加 100 ${CUR[p.currency]}，就从调整后的平均盈亏中扣 ${g[1]*100} ${CUR[p.currency]}。以每一万本金折成分数。${c.cash?'最高分的投资方案':'本次首选'}用 ${f(x.robust)} 减去 ${f(x.tail*g[1])}，折成 ${fmt(scale(x.utility,p))} 分。这个分数不能当成收益率。</p>
@@ -215,7 +243,7 @@ export function comparisonPanel(plan,p){
  <div class="between"><h2>方案对比</h2>${tag(fmt(c.stats.compared,0)+' 份配法 · '+c.days+' 天一段')}</div>
  ${list.length?`<label class="refSelect">对照方案<select class="basic" id="changeRef" aria-label="选择对照方案">${choices}</select></label><div id="compareAccounts"></div>`:''}
  <div class="between mapHead"><h3>收益和风险放在一起看</h3>${tag('每个点是一份方案')}</div>
- <p class="hint">越靠左，坏行情里亏得越少。越靠上，扣除费用并降低大涨影响后的平均盈亏越高。</p>
+ <p class="hint">越靠左，坏行情里亏得越少。越靠上，扣除${p.net?'个人税和':''}费用并降低大涨影响后的平均盈亏越高。</p>
  <div id="choiceMap" class="plot choiceMap" role="img" aria-label="横轴为最差一成的平均亏损，纵轴为调整后的平均盈亏，均按总本金的百分比表示"></div>
  <div class="mapLegend">${legend([{name:conclusion(c)},{name:'所选备选',color:'#cc8221'},...(c.stats.withOption?[{name:'含期权',color:'#7763be'}]:[]),{name:'无期权',color:'#a9b8cd'}])}</div>
  <p class="hint">横轴和纵轴都按本金百分比计算。${c.stats.compared>c.points.length?'从所有方案中等距抽取 '+c.points.length+' 个点绘图，全部方案都参与计算。':''}</p>
@@ -265,19 +293,32 @@ export function attachComparison(plan,p){
 
 export function decisionRows(plan,p){
  const c=plan.comparison
- if(!c)return []
+ if(!c)return p.net&&!plan.lines.length&&!plan.op?[
+  [],['方案','本金 '+p.currency,'过程费用','税款','税后可取','净盈亏','税后净回报%','说明'],
+  ['保留现金',p.amount,0,0,p.amount,0,0,plan.note||'未发生交易，不计利息']]:[]
  const {ref,list}=comparisonSet(c),set=[{summary:ref,names:['本次方案']},...list]
  const rows=[[],['筛选版本','行情截止','每段天数','筛选段数','检查段数','风险权重','比较份数','含期权份数','合约数'],
   [c.rule,c.asOf,c.days,c.train,c.holdout,goals[c.goal][1],c.stats.compared,c.stats.withOption,c.stats.qualifiedContracts],
-  [],['方案','现货与数量','合约','期权数量','买入总费用','平均盈亏','盈亏中位数','盈利段数','亏损段数','调整后平均盈亏','最差一成平均亏损','压力测试亏损','规则分','检查期平均盈亏'],
+  [],['方案','现货与数量','合约','期权数量',p.net?'入金和买入费用':'买入总费用',p.net?'平均税后盈亏':'平均盈亏','盈亏中位数','盈利段数','亏损段数','调整后平均盈亏','最差一成平均亏损','压力测试亏损','规则分','检查期平均盈亏'],
   ...set.map(({names,summary:v})=>[names.join(' · '),v.rows.map(t=>t.symbol+' × '+t.quantity).join(' | '),v.option?.id,v.option?.quantity,v.fees,v.average,v.median,v.wins,v.losses,v.robust,v.tail,v.stress,scale(v.utility,p),v.check]),
   [],['开始日','结束日','用途',...set.map(r=>nameOf(r)+'盈亏 '+p.currency)],
   ...c.dates.map((t,i)=>[day(t.start),day(t.end),i<c.train?'筛选':'检查',...set.map(r=>r.summary.pnl[i])])]
+ if(p.net){
+  const keys=Object.keys(feeNames)
+  rows.push([],['税后账单 · '+p.currency,'开始日','结束日','用途','本金','扣费前差价','分红','扣款前盈亏',...Object.values(feeNames),'过程费用合计','分红预扣','卖出预扣','分红补税','卖出补税','税款合计','可取回','净盈亏','净回报%'])
+  for(const {summary:s,names} of set){
+   for(const [i,t] of c.dates.entries()){
+    const v=s.net?.records[i]
+    rows.push([names.join(' · '),day(t.start),day(t.end),i<c.train?'筛选':'检查',p.amount,(v?.gross||0)-(v?.dividends||0),v?.dividends||0,v?.gross||0,
+     ...keys.map(k=>v?.fees[k]||0),v?.costs||0,v?.withheld||0,v?.prepaid||0,v?.dividend||0,v?.capital||0,v?.tax||0,v?.balance??p.amount,s.pnl[i],s.pnl[i]*100/p.amount])
+   }
+  }
+ }
  if(c.active){
   rows.push([],['服务','所选模型','返回模型','模型选择','决定因素','候选','持仓','合约',...judgeAxes,'规则分','模型分','平均加分','总分','最终选择'])
   for(const [i,t] of c.trials.entries())for(const v of c.ratings)rows.push([providers[t.provider],t.requested,t.model,t.pick,judgeAxes[t.factor],v.label,v.summary.rows.map(r=>r.symbol+' × '+r.quantity).join(' | '),v.summary.option?.id,...v.grades[i],v.utilityBp,v.totals[i],v.bonus,v.overall,c.winner.label])
   rows.push([],['模型收到的比较项','单位',...c.ratings.map(v=>v.label)])
-  for(const [key,name,unit] of signals)rows.push([name,unit==='每万'?'每万本金':unit,...c.ratings.map(v=>v.summary.evidence[key])])
+  for(const [key,name,unit] of signals)rows.push([p.net&&key==='feeBp'?'平均过程费用':name,unit==='每万'?'每万本金':unit,...c.ratings.map(v=>v.summary.evidence[key])])
  }
  return rows
 }

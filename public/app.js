@@ -2,9 +2,13 @@ import {$,$$,esc,icon,fmt,prices,short,pct,positive,signed,ymd,btn,tool,logo,ide
 import {summary,contributions,labels,caution,exportColumns,exportValues} from './rating.js'
 import {fourScores,dimensions} from './asset-view.js'
 import {spark,lines,scatter,cleanPlots} from './charts.js'
+import {taxStrip,openTax,disableTax,initCash,loadPreferences} from './tax-form.js'
+import {netRanks,assetCash,netCurve,netBrief,netSummary,netColumns,netExport,scatterAssets,adjustedRisk,riskColumns,riskExport} from './net-view.js'
 const main=$('#main'),dialog=$('#dialog'),header=$('#header'),tray=$('#tray')
 const menu={rank:'资产排行',watch:'我的自选',compare:'资产对比',portfolio:'投资组合',options:'期权分析',methods:'评分方法'}
 const st={cur:'USD',term:'mid',cat:'全部',market:'',sort:'score',dir:-1,view:'list',page:1,size:12,sym:'',favorite:read('stars',[]),comp:read('comparison',[]),history:12,lastTerm:null,search:'',status:{},profile:read('profile',null),previous:'rank'}
+st.tax=loadPreferences()
+if(st.tax){st.cur=st.tax.currency;st.sort='ret'}
 const cache=new Map()
 let revision=0,seq=0,subpage=null,searchIndex=-1,showResults=''
 const api=async(path,post)=>{
@@ -46,6 +50,7 @@ function searchBox(id,ph='搜索名称或代码'){
 function renderNav(){
  const nav=Object.entries(menu).map(([k,v])=>`<a href="#${k}" ${(st.route==='asset'?st.previous:st.route)===k?'aria-current="page"':''}>${v}${k==='compare'&&st.comp.length?`<sup>${st.comp.length}</sup>`:''}</a>`).join('')
  header.innerHTML=`<div class="wrap navline"><a class="brand" href="#rank"><img src="guanlan.svg" width="38" height="38" alt=""><b>观澜</b></a><nav>${nav}</nav><div class="actions"><div class="finder">${searchBox('find')}<div id="results" class="dropdown" hidden></div></div>${tool('mobile-search','搜索','search','mobileSearch')}<label class="currency">${icon('globe',16)}<b>${st.cur}</b>${icon('chevron-down',14)}<select id="currency" aria-label="切换计价货币">${opt(Object.fromEntries(Object.entries(CUR).map(([id,name])=>[id,id+' · '+name])),st.cur)}</select></label>${tool('data','数据和设置','settings','settings', '',20)}</div></div>`
+ header.insertAdjacentHTML('beforeend',taxStrip(st))
  $('#footer').innerHTML=`<div class="wrap between"><span>观澜 &nbsp; · &nbsp; ${st.route==='options'?'按合约标示的货币计价':'以'+CUR[st.cur]+'计价'}，历史表现仅供参考。</span><div class="flex"><a href="#methods">评分与研究依据</a><a href="#data">${icon('database',14)} 数据与设置</a></div></div>`
 }
 function showTray(){
@@ -56,7 +61,7 @@ function showTray(){
 function shortlist(q){
  return searchFor(st.data.assets,q).sort((a,b)=>{
   const priority=x=>x.symbol===q.toUpperCase()?0:x.name===q?1:x.symbol.startsWith(q.toUpperCase())?2:3
-  return priority(a)-priority(b)||(a.stats[st.term].rank||999)-(b.stats[st.term].rank||999)
+  return priority(a)-priority(b)||(st.account?(assetCash(st,a).rank||999)-(assetCash(st,b).rank||999):(a.stats[st.term].rank||999)-(b.stats[st.term].rank||999))
  })
 }
 function quickList(q,action='asset',skip=[],max=8){
@@ -97,10 +102,17 @@ function saveStar(s){
 const isWatch=()=>st.route==='watch'
 function listed(){
  const all=st.data.assets.filter(x=>(!isWatch()||st.favorite.includes(x.symbol))&&(st.cat==='全部'||x.category===st.cat)&&(!st.market||st.market===x.market))
- const val=x=>st.sort==='price'?x.price:st.sort==='daily'?x.daily:x.stats[st.term][st.sort]
+ const net=netRanks(st)
+ const val=x=>{
+  if(st.sort==='dd'&&net){
+   const r=adjustedRisk(st.account,x,TERM[st.term][5])
+   return r.error?null:-r.dd
+  }
+  return st.sort==='ret'&&net?net.by[x.symbol].ret:st.sort==='price'?x.price:st.sort==='daily'?x.daily:x.stats[st.term][st.sort]
+ }
  return all.sort((x,y)=>{
   const a=val(x),b=val(y)
-  return (a==null)-(b==null)||(a-b)*st.dir||(x.stats[st.term].rank||999)-(y.stats[st.term].rank||999)||x.symbol.localeCompare(y.symbol)
+  return (net?(net.by[x.symbol].rank===null)-(net.by[y.symbol].rank===null):0)||(a==null)-(b==null)||(a-b)*st.dir||(x.stats[st.term].rank||999)-(y.stats[st.term].rank||999)||x.symbol.localeCompare(y.symbol)
  })
 }
 function sortBtn(k,name,cls=''){
@@ -108,18 +120,21 @@ function sortBtn(k,name,cls=''){
  return `<th class="${cls}" aria-sort="${active?st.dir>0?'ascending':'descending':'none'}"><button data-do="sort" data-value="${k}" class="${active?'sortOn':''}">${name}${icon(active?(st.dir>0?'arrow-up':'arrow-down'):'chevrons-up-down',13)}</button></th>`
 }
 function rankTable(group){
- const t=st.term
- return `<table class="ranking"><thead><tr><th class="rankNo">排名</th><th class="assetName">资产名称</th>${sortBtn('score','综合分','scoreCell')}${sortBtn('ret',TERM[t][2]+'回报','returnCell')}${sortBtn('dd','最大跌幅','dropCell')}<th class="sparkCell">${TERM[t][2]}走势</th><th class="watchCell">自选<span> / 对比</span></th></tr></thead><tbody>${group.map(x=>{
+ const t=st.term,net=netRanks(st)
+ return `<table class="ranking ${net?'netRanking':''}"><thead><tr><th class="rankNo">排名</th><th class="assetName">资产名称</th>${sortBtn('score',net?'研究分':'综合分','scoreCell')}${sortBtn('ret',net?'税后回报':TERM[t][2]+'回报','returnCell')}${sortBtn('dd',net?'税后跌幅':'最大跌幅','dropCell')}<th class="sparkCell">${TERM[t][2]}走势</th><th class="watchCell">自选<span> / 对比</span></th></tr></thead><tbody>${group.map(x=>{
  const y=x.stats[t],s=x.symbol
- const z=st.lastTerm&&x.stats[st.lastTerm]
- const shift=z?.rank-y.rank
+ const active=net?net.by[s]:y
+ const z=st.lastTerm&&(net?assetCash(st,x,st.lastTerm):x.stats[st.lastTerm])
+ const shift=z?.rank&&active.rank?z.rank-active.rank:0
+ const dd=net?(active.rank?adjustedRisk(st.account,x,TERM[t][5]).dd:null):-y.dd
+ const sparkline=net?active.rank?netCurve(st.account,x,TERM[t][4],st.account.day,52).values:null:y.spark
  return `<tr class="${st.sym===s?'selected':''}" data-row="${s}" data-do="select" data-sym="${s}">
- <td class="rankNo"><b>${y.rank??'—'}</b>${shift?`<small class="${positive(shift)}" title="比${TERM[st.lastTerm][0]}榜变化">${shift>0?'↑':'↓'}${Math.abs(shift)}</small>`:''}</td>
+ <td class="rankNo"><b>${active.rank??'—'}</b>${shift?`<small class="${positive(shift)}" title="比${TERM[st.lastTerm][0]}榜变化">${shift>0?'↑':'↓'}${Math.abs(shift)}</small>`:''}</td>
  <td class="assetName"><button type="button" data-do="select" data-sym="${s}" aria-label="查看${esc(x.name)}">${ident(x)}</button></td>
  <td class="scoreCell"><div class="scoreline"><b>${fmt(y.score,1)}</b><span class="bar"><i style="width:${y.score||0}%"></i></span></div></td>
- <td class="returnCell ${positive(y.ret)}">${pct(y.ret)}</td>
- <td class="dropCell">${y.dd!=null?pct(-y.dd):'—'}</td>
- <td class="sparkCell">${spark(y.spark,y.ret>=0)}</td>
+ <td class="returnCell ${positive(active.ret)}">${net&&active.error?`<button data-do="tax" data-sym="${s}" title="${esc(active.error)}">待核对</button>`:pct(active.ret)}</td>
+ <td class="dropCell">${(net||y.dd!=null)&&Number.isFinite(dd)?pct(dd):'—'}</td>
+ <td class="sparkCell">${spark(sparkline,active.ret>=0)}</td>
  <td class="watchCell"><div>${starBtn(x)}${cmpBtn(x)}</div></td></tr>`
  }).join('')}</tbody></table>`
 }
@@ -140,11 +155,13 @@ function showUpdate(){
  if(button)button.outerHTML=updateButton()
  if(!note)return
  const busy=startingRefresh||st.status.busy
- note.hidden=!busy
+ const last=st.status.history?.[0]
+ const partial=last&&(last.ok===false||Object.values(last.jobs||{}).some(v=>v!=='完成'))
+ note.hidden=!busy&&!partial
  if(busy){
   note.textContent=st.status.phase||'正在连接行情源'
   if(!startingRefresh)checkLater()
- }
+ }else if(partial)note.textContent=last.ok===false?'保留上次数据 · 查看原因':'部分资料未更新 · 查看详情'
 }
 function checkLater(){
  clearTimeout(refreshTimer)
@@ -181,20 +198,20 @@ function rank(){
  st.page=Math.min(st.page,Math.ceil(l.length/st.size)||1)
  const group=st.view==='list'?l.slice((st.page-1)*st.size,st.page*st.size):l
  if(!group.some(x=>x.symbol===st.sym))st.sym=group[0]?.symbol||''
- const watch=isWatch()
+ const watch=isWatch(),net=netRanks(st)
  const title=watch?'我的自选':'全球资产排行'
  document.title=title+' · 观澜'
  main.innerHTML=`<div class="pageHead between rankHead"><div><h1>${title}</h1><div class="subtitle"><a href="#data" class="feed"><i class="statusDot ${st.stale?'old':''}"></i>${st.stale?'历史快照':'行情截至'} ${ymd(st.data.asOf)}</a><i>·</i>${watch?'已收藏 '+st.favorite.length:st.data.counts[t]+' 项参评'}${watch?' 项':''}<i>·</i>${CUR[st.cur]}计价</div><a id="rankUpdate" href="#data" class="external" role="status" aria-live="polite" hidden></a></div><div class="headActions">${btn('methods','评分说明','book-open','ghost')}${updateButton()}${btn('portfolio','配置我的组合','chart-pie','primary')}</div></div>
- <div class="dashboard"><section class="panel listPanel"><div class="between controls">${termPicker()}
+ ${netSummary(st,net)}<div class="dashboard"><section class="panel listPanel"><div class="between controls">${termPicker()}
  <div class="flex filters">${seg([['list',icon('rows-3',17)+'<span class="sr">排行表</span>'],['plot',icon('chart-scatter',18)+'<span class="sr">收益与波动</span>']],st.view,'view','图表类型','displayMode')}
  <label class="market"><span>${icon('sliders-horizontal',15)}${MARKET[st.market]||'全部市场'}${icon('chevron-down',13)}</span><select id="market" aria-label="筛选市场">${opt({'':'全部市场',...MARKET},st.market)}</select></label>
  ${tool('csv','导出当前筛选结果','download','export')}</div></div>
  <div class="tabs" role="group" aria-label="资产类别">${CAT.map(k=>`<button data-do="category" data-value="${k}" aria-pressed="${k===st.cat}">${k}</button>`).join('')}</div>
- ${group.length?st.view==='list'?rankTable(group)+pager(l.length):`<div class="padded"><h3>回报与波动</h3><p>每个点代表一项资产。越往右，${TERM[t][3]}的波动越大。越往上，${TERM[t][2]}回报越高。</p><div class="scatter plot" id="scatter"></div><div></div><p class="hint">横轴为年化波动，纵轴为累计回报。点选资产可查看完整分析。</p></div>`:
+ ${group.length?st.view==='list'?rankTable(group)+pager(l.length):`<div class="padded"><h3>${net?'税后净回报与波动':'回报与波动'}</h3><p>每个点代表一项资产。越往右，${TERM[t][3]}的波动越大。越往上，${TERM[t][2]}回报越高。</p><div class="scatter plot" id="scatter"></div><div></div><p class="hint">横轴为${net?'税后余额的':''}年化波动，纵轴为${net?'税后净回报':'累计回报'}。点选资产可查看完整分析。${net?'缺少完整区间，或可取金额曾降到零及以下的资产不在图中。':''}</p></div>`:
  `<div class="empty">${icon(watch?'star':'funnel',32)}<h3>${watch&&!st.favorite.length?'自选清单还是空的':'没有符合条件的资产'}</h3><p>${watch&&!st.favorite.length?'点击资产旁的星标，就能在这里跟踪。':'调整市场或类别后再试。'}</p>${btn('resetFilter',watch&&!st.favorite.length?'浏览资产排行':'清除筛选','rotate-ccw')}</div>`}</section>
- <aside id="preview" class="panel preview"></aside></div><p class="hint bottomNote">${TERM[t][2]}回报包含分红再投入。最大跌幅按${TERM[t][3]}各日收盘价计算。${st.lastTerm?'名次箭头表示相较'+TERM[st.lastTerm][0]+'榜的变化。':''}切换筛选条件后仍保留全榜名次。</p>`
- if(startingRefresh||st.status.busy)showUpdate()
- if(st.view==='plot')scatter($('#scatter'),l,t,[st.sym])
+ <aside id="preview" class="panel preview"></aside></div><p class="hint bottomNote">${net?'各用同一本金按最小交易单位买入，分红留作现金。跌幅按'+TERM[t][3]+'每天卖出后的可取金额和此前高点比较，包含往返税费。':TERM[t][2]+'回报包含分红再投入。最大跌幅按'+TERM[t][3]+'各日收盘价计算。'}${st.lastTerm?'名次箭头表示相较'+TERM[st.lastTerm][0]+'榜的变化。':''}切换筛选条件后仍保留全榜名次。</p>`
+ if(startingRefresh||st.status.busy||st.status.history?.length)showUpdate()
+ if(st.view==='plot')scatter($('#scatter'),scatterAssets(st,l),t,[st.sym])
  if(st.sym)preview();else $('#preview').innerHTML=`<div class="padded"><h2>市场范围</h2><p>可跨市场筛选 ${st.data.assets.length} 项资产。</p>${CAT.slice(1).map(k=>kv(k,st.data.assets.filter(x=>x.category===k).length+' 项')).join('')}</div>`
  cleanPlots()
 }
@@ -204,9 +221,11 @@ async function miniChart(){
  try{
   const full=await detail(s)
   if(!host.isConnected||s!==st.sym)return
-  const d=sliceData(full,st.history,st.data.asOf)
+  const d=st.account?netCurve(st.account,x,st.history):sliceData(full,st.history,st.data.asOf)
+  if(d.error){host.innerHTML=`<div class="netBlank">${esc(d.error)}</div>`;$('#miniYield').textContent='';return}
+  const ret=st.account?d.final.roi*100:returnPct(d.values)
   lines(host,[{...d,name:x.name}],{format:n=>prices(n,st.cur)})
-  $('#miniYield').innerHTML=`<span class="muted">${ranges.find(([i])=>i===st.history)[1]}回报</span> <b class="${positive(returnPct(d.values))}">${pct(returnPct(d.values))}</b>`
+  $('#miniYield').innerHTML=`<span class="muted">${ranges.find(([i])=>i===st.history)[1]}${st.account?'税后':''}回报</span> <b class="${positive(ret)}">${pct(ret)}</b>`
  }catch{host.innerHTML='暂时无法读取走势。'}
 }
 function preview(){
@@ -216,19 +235,19 @@ function preview(){
  host.innerHTML=`<div class="between previewTop"><a href="#asset/${s}">${ident(x,44)}</a><div class="flex">${starBtn(x,19)}${tool('asset','打开完整分析','arrow-up-right','',symbolOf(x),20)}</div></div>
  <div class="priceLine"><strong>${prices(x.price,st.cur)}</strong><b class="${positive(x.daily)}">${x.daily?icon(x.daily>0?'trending-up':'trending-down',17):''}${pct(x.daily)}</b><small>当日</small></div>
  ${y.rank?fourScores(dimensions(y,st.data.terms[st.term][2])):''}
- <div class="between subchart"><span>${ymd(x.latest)} 收盘</span><span id="miniYield"></span></div>
+ ${netBrief(assetCash(st,x),st.cur,x.symbol)}<div class="between subchart"><span>${ymd(x.latest)} ${st.account?'可取金额':'收盘'}</span><span id="miniYield"></span></div>
  <div id="mini" class="plot mini"></div>${seg(ranges,st.history,'miniRange','价格区间','miniRange')}
  <div class="divider"></div>
- <div class="between"><h3>${TERM[st.term][0]}综合分</h3><strong class="scoreBig">${fmt(y.score,1)}<small> / 100</small></strong></div>
+ <div class="between"><h3>${TERM[st.term][0]}${st.account?'研究分':'综合分'}</h3><strong class="scoreBig">${fmt(y.score,1)}<small> / 100</small></strong></div>
  <p class="previewWhy">${esc(why)}分数用来比较过去的表现和现有资料，不能当作赚钱的几率。</p>
  <div class="riskText"><b>主要风险</b>${esc(x.risk)}</div>
  <div class="previewBtns">${btn('asset','完整分析 '+icon('arrow-right',16),'','primary',symbolOf(x))}${cmpBtn(x,true)}</div>`
  miniChart();cleanPlots()
 }
 function exportList(){
- const t=st.term
- csvFile('观澜-'+TERM[t][0]+'-'+st.cur+'-'+st.data.asOf,[['代码','名称','市场','类别','行业','日期','货币','价格',...exportColumns(st.data),'总回报%','最大跌幅%','年化波动%','夏普比率','简介','风险','来源','缺项原因'],...listed().map(x=>{
- const y=x.stats[t];return [x.symbol,x.name,MARKET[x.market],x.category,x.sector,x.latest,st.cur,x.price,...exportValues(y,st.data),y.ret,y.dd,y.vol,y.sharpe,x.about,x.risk,x.feed,y.issue]
+ const t=st.term,net=netRanks(st)
+ csvFile('观澜-'+(net?'税后-':'')+TERM[t][0]+'-'+st.cur+'-'+st.data.asOf,[['代码','名称','市场','类别','行业','日期','货币','价格',...(net?[...netColumns(),...riskColumns]:[]),...exportColumns(st.data),net?'市场总回报%':'总回报%',net?'市场最大跌幅%':'最大跌幅%',net?'市场年化波动%':'年化波动%',net?'市场夏普比率':'夏普比率','简介','风险','来源','缺项原因'],...listed().map(x=>{
+ const y=x.stats[t];return [x.symbol,x.name,MARKET[x.market],x.category,x.sector,x.latest,st.cur,x.price,...(net?[...netExport(net.by[x.symbol]),...riskExport(st,x)]:[]),...exportValues(y,st.data),y.ret,y.dd,y.vol,y.sharpe,x.about,x.risk,x.feed,y.issue]
  })]);toast('已导出当前列表。')
 }
 function fail(){
@@ -247,6 +266,10 @@ async function render(top=false){
  st.route=next;st.code=code;st.target=Number(target)
  renderNav();showTray()
  if(!st.data&&next!=='data'){fail();return}
+ if(st.taxIssue&&next!=='data'){
+  main.innerHTML=`<div class="panel empty"><h2>税后试算暂时无法更新</h2><p>${esc(st.taxIssue)}。可以保留设置并重试，也可以恢复统一榜。</p>${btn('retry','重新读取','refresh-cw','primary')} ${btn('data','数据与设置','database')} ${btn('taxOff','恢复统一榜')}</div>`
+  return
+ }
  if(!pages[next]){rank();return}
  if(next==='asset'&&!Object.hasOwn(st.by,code)){go('rank');return}
  document.title=(get(code)?.name||menu[next]||'数据与设置')+' · 观澜'
@@ -265,6 +288,8 @@ async function load(c=st.cur,clear=false){
   const [u,status]=await Promise.all([universe(c),api('status')])
   if(job!==seq)return
   Object.assign(st,{data:u,status,cur:c,by:Object.fromEntries(u.assets.map(x=>[x.symbol,x])),stale:u.asOf<status.today})
+  await initCash(st,api)
+  if(job!==seq)return
   for(const key of ['favorite','comp'])st[key]=st[key].filter(s=>Object.hasOwn(st.by,s))
   await render()
  }catch(err){console.error(err);if(st.data){toast('无法更新，继续显示上一次的数据。');renderNav()}else{st.by={};await render()}}
@@ -278,6 +303,8 @@ document.addEventListener('click',e=>{
  const {do:a,value:v,sym:s}=b.dataset
  if(['data','methods','portfolio','rank','watch'].includes(a)){go(a);return}
  switch(a){
+ case 'tax':openTax(ctx,s);break
+ case 'taxOff':disableTax(ctx);break
  case 'updateData':updateData();break
  case 'retry':load(st.cur,true);break
  case 'close':close();break

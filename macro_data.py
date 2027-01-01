@@ -25,6 +25,7 @@ START = date(2014, 1, 1)
 UTC = timezone.utc
 DAY = timedelta(days=1)
 CURRENCIES = ("KRW", "HKD", "CNY", "EUR", "JPY")
+RESIDENCE_FX = ("GBP", "CAD", "AUD", "SGD")
 COINS = {"BTC": "Bitcoin", "ETH": "Ethereum", "SOL": "Solana", "XRP": "XRP",
          "ADA": "Cardano", "LTC": "Litecoin", "BCH": "Bitcoin Cash",
          "LINK": "Chainlink", "DOGE": "Dogecoin", "XLM": "Stellar"}
@@ -161,19 +162,32 @@ def fx(end):
         if archive.getinfo("eurofxref-hist.csv").file_size > 20_000_000:
             raise ValueError("unexpected ECB archive size")
         content = archive.read("eurofxref-hist.csv").decode("utf-8-sig")
-    out = {c: {} for c in CURRENCIES}
+    out = {c: {} for c in CURRENCIES + RESIDENCE_FX}
     for record in csv.DictReader(io.StringIO(content)):
         d = date.fromisoformat(record["Date"])
         if not START <= d <= end:
             continue
         if any(record[c] in ("", "N/A", None) for c in ("USD", "KRW", "HKD", "JPY", "CNY")):
             continue
-        for c in CURRENCIES:
+        for c in out:
+            if c in RESIDENCE_FX and record.get(c) in ("", "N/A", None):
+                continue
             quote = 1.0 if c == "EUR" else float(record[c])
             out[c][d] = (round(quote / float(record["USD"]), 10), None)
-    for c in CURRENCIES:
+    for c in out:
+        if c in RESIDENCE_FX and not out[c]:
+            continue
         save("USD" + c, c, f"US dollar in {c}", "ECB", "ECB", ECB, out[c], end,
              reference="https://www.ecb.europa.eu/stats/policy_and_exchange_rates/euro_reference_exchange_rates/html/index.en.html")
+
+
+def twd(end):
+    url = "https://fred.stlouisfed.org/graph/fredgraph.csv?id=DEXTAUS"
+    raw = fetch(url).content.decode("utf-8-sig")
+    values = {date.fromisoformat(v["observation_date"]): (float(v["DEXTAUS"]), None)
+              for v in csv.DictReader(io.StringIO(raw)) if v["DEXTAUS"] not in ("", ".", "NA")}
+    save("USDTWD", "TWD", "US dollar in TWD", "FRED", "Federal Reserve · H.10", url, values, end,
+         reference="https://fred.stlouisfed.org/series/DEXTAUS")
 
 
 def fred(end, c, series, title):
@@ -359,7 +373,7 @@ def crypto(end, coin, rebuild=False):
 def update(selected=(), rebuild=False):
     RAW.mkdir(parents=True, exist_ok=True)
     end = datetime.now(UTC).date() - DAY
-    tasks = {"FX": (fx, end), "RATE_USD": (fred, end, "USD", "DGS3MO", "US three-month Treasury yield"),
+    tasks = {"FX": (fx, end), "TWD": (twd, end), "RATE_USD": (fred, end, "USD", "DGS3MO", "US three-month Treasury yield"),
              "RATE_EUR": (fred, end, "EUR", "ECBDFR", "ECB deposit facility rate"),
              "RATE_KRW": (bok, end), "RATE_HKD": (hkma, end), "RATE_CNY": (shibor, end),
              "RATE_JPY": (boj, end)}

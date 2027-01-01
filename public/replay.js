@@ -1,5 +1,6 @@
 import {fmt,prices,signed,pct,esc,TERM,CUR,tag,btn,metric,seg,csvFile,positive} from './base.js'
 import {table} from './rating.js'
+import {netStudy,netMethods} from './net-study.js'
 const methods=['新规则前十 · 可回看部分','旧规则前十','所有参评资产平分','全球股票基金 VT','新规则前十 · 更看重少跌']
 const showmonths=p=>p>=12?p/12+' 年':p+' 个月'
 const bounds=v=>v.map(x=>signed(x,2)).join(' 到 ')+' 个百分点'
@@ -26,9 +27,11 @@ function conditions(a,c){
  <div class="between"><small>${q[0].signal}</small><small>${q.at(-1).until}</small></div>
  <p class="hint">向上蓝条表示新规则回报高，向下灰条表示旧规则回报高。最大差距为 ${fmt(top)} 个百分点。</p></div>`:''}`
 }
-export function studyHTML(data,period){
+export function studyHTML(data,period,st){
  const a=data.study.find(x=>x.period===period)||data.study[0]
  if(!a)return '<h2>历史检验</h2><p>现有记录不足以完成检验。</p>'
+ if(st?.account)return `<div class="between"><h2>历史检验 · 税后到手金额</h2>${seg(data.study.map(x=>[x.period,showmonths(x.period)]),a.period,'study','每次持有时间','periods')}</div>
+ <div id="personalStudy" aria-live="polite"><p>正在用当时的买入名单，逐笔结算税费…</p></div>`
  const q=a.points,n=q.length,c=data.currency
  const money=x=>fmt(Math.abs(x)*100,2)+' '+CUR[c]
  const change=a.net[0]-a.net[1],loss=a.meanDD[0]-a.meanDD[1]
@@ -71,5 +74,69 @@ export function exportStudy(data,period){
  csvFile('观澜-历史检验-'+s.period+'月-'+data.currency+'-'+data.asOf,[
  ['选出日期','截止日','本币','持有月数','比较项数',...['回报%','扣费后%','最大跌幅%'].flatMap(h=>methods.map(v=>v+h)),'利息%','新排名相关系数','旧排名相关系数','更换名单%','改权重保留项数','最高分组%','第二组%','第三组%','第四组%','最低分组%','新前十','旧前十','年报可比数','最晚披露','加入年报前%','加入后%','加入前年报子样本名单','加入后名单','加入后年报编号','规则版本'],
  ...s.points.map(v=>[v.signal,v.until,data.currency,s.period,v.n,...v.returns,...v.net,...v.losses,v.cash,v.rankIC,v.oldIC,v.turnover,v.keep,...v.buckets,v.picks.join(' '),v.oldPicks.join(' '),v.filing?.n,v.filing?.latest,v.filing?.base,v.filing?.new,v.filing?.other.join(' '),v.filing?.codes.join(' '),v.filing?.source.join(' '),data.version])
+ ])
+}
+
+// Cache only in the current browser session. A change of currency, rate,
+// balance or snapshot makes a new account object and invalidates the result.
+const privateResults=new WeakMap()
+let job
+export function renderStudy(st,period){
+ if(typeof document==='undefined')return
+ const node=document.getElementById('study')
+ job?.terminate();job=null
+ if(!node||!st.account)return
+ const study=st.data.study.find(s=>s.period===period)||st.data.study[0]
+ if(!study)return
+ const a=st.account
+ let store=privateResults.get(a)
+ if(!store){store=new Map();privateResults.set(a,store)}
+ const done=result=>{
+  if(!node.isConnected||st.account!==a)return
+  const el=document.getElementById('personalStudy')
+  if(!el)return
+  if(result.error){el.innerHTML=`<p class="callout warn">${esc(result.error)}</p>`;return}
+  store.set(study.period,result)
+  el.innerHTML=studyResult(result)
+ }
+ if(store.has(study.period))return done(store.get(study.period))
+ const args=[a,st.by,study]
+ const fallback=()=>{try{done(netStudy(...args))}catch(err){done({error:err.message})}}
+ try{
+  job=new Worker(new URL('./net-study-worker.js',import.meta.url),{type:'module'})
+  job.onmessage=({data})=>{job.terminate();job=null;done(data)}
+  job.onerror=()=>{job?.terminate();job=null;fallback()}
+  job.postMessage(args)
+ }catch{job?.terminate();job=null;fallback()}
+}
+function studyResult(z){
+ const {n,points,stats,spread,amount,currency:c,beats}=z
+ const m=v=>prices(v,c)
+ const regimes=[['上涨',1],['下跌',-1],['持平',0]].map(([name,sign])=>{
+  const rows=points.filter(p=>Math.sign(p.market)===sign&&[0,1,2,3].every(i=>Number.isFinite(p.methods[i]?.ret)))
+  return rows.length?[name,rows.length,...[0,1,2,3].map(i=>pct(average(rows,r=>r.methods[i].ret)))]:null
+ }).filter(Boolean)
+ return `<p>从 ${points[0].from} 到 ${points.at(-1).to}，每次各拿 ${m(amount)}，按当时的名单买入，持有 ${showmonths(z.period)}后卖出。</p>
+ <div class="callout">${n?`能同时试算的 ${n} 期里，新规则前十名有 ${beats} 期的税后回报更高，平均每期比旧规则${spread>=0?'多':'少'}收回 ${m(Math.abs(spread))}。`:'资料或本金不足，无法比较新旧规则。'}${n<12?'可比期数少，换段时间结果可能很不同。':''}</div>
+ <div class="metrics">${stats.slice(0,2).map(v=>metric(v.name,pct(v.ret),'税后平均回报',positive(v.ret))).join('')}${stats.slice(0,2).map(v=>metric(v.name+'平均最大跌幅',pct(v.dd),'每周按卖出后余额计算')).join('')}</div>
+ ${table(['同额起步','税后平均回报','平均过程费用','平均税款','平均投入比例','期数'],stats.map(v=>[v.name,pct(v.ret),m(v.costs),m(v.tax),v.ratio==null?'—':pct(100*v.ratio,1,false),v.n]).concat(z.interest==null?[]:[['同期税后利息',pct(z.interest),'—','—','—',points.length]]))}
+ <p class="hint">先把钱平分给当时选出的资产，按下一次实际收盘买入。买不起整手或缺税率的部分留现金，不补选、不计息。投入比例低时，主要持有的是现金。整组都买不了时跳过这一期。每组按整个账户扣费用和税，每期独立使用你填写的剩余额度。用当前条件回看，不能直接作为当年的报税记录。</p>
+ <details><summary>涨跌行情与每期实际买入的名单</summary>
+ ${table(['市场走势 · VT','共同期数','新前十','旧前十','全榜平分','VT 税后'],regimes)}
+ <p class="hint">按市场涨跌分组，列出四种方法在相同日期的税后平均回报。各期选股只使用当时可见的资料。早年拿不到的公司资料统一按中间分计算。</p>
+ ${table(['选出日','卖出日','新前十','旧前十','新规则实际买入','保留现金的原因'],points.map(r=>{
+  const v=r.methods[0],missing=v?.skipped||[]
+  return [r.from,r.to,pct(v?.ret),pct(r.methods[1]?.ret),v?.names?.join(' · ')||'—',esc(v?.error||[...new Set(missing.map(q=>q.reason))].join('、')||'—')]
+ }))}</details>
+ <div class="links">${btn('studyCSV','导出每期税费和名单','file-down','ghost')}</div>`
+}
+export function exportPersonalStudy(st,period){
+ const z=privateResults.get(st.account)?.get(period)
+ if(!z)return
+ csvFile('观澜-税后检验-'+period+'月-'+st.cur+'-'+st.data.asOf,[
+ ['选出日','期末','币种','持有月数','分组','起始本金','投入比例%','扣费前盈亏','过程费用','税款','可取金额','税后净盈亏','税后回报%','每周最大跌幅%','买入的资产','未买入及原因','无法试算原因','同期税后利息%','年报编号','规则版本'],
+ ...z.points.flatMap(r=>r.methods.map((v,i)=>[r.from,r.to,st.cur,z.period,netMethods[i],z.amount,v?.ratio==null?'':100*v.ratio,
+  v?.gross,v?.costs,v?.tax,v?.balance,v?.profit,v?.ret,v?.dd,v?.names?.join(' '),v?.skipped?.map(p=>p.s+' '+p.reason).join(' / '),
+  v?v.error:'没有同期记录',r.interest,i===11?r.filing?.join(' '):'',st.data.version]))
  ])
 }

@@ -72,5 +72,10 @@
     "contracts": 175154,
     "models": 152600
   },
-  "cryptoOptions": 36
+  "cryptoOptions": 36,
+  "settlement": {
+    "bytes": 1351962,
+    "sha256": "9d8449560a8b0a47ae13a28f13d19f2d6f8900f9e36984aad58ec3c0c5263188",
+    "events": 5831
+  }
 }

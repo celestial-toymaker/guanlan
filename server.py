@@ -7,6 +7,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from contextlib import closing
 from snapshot import install as install_results
+from source_status import read_missing
 from urllib.parse import urlsplit, unquote
 from concurrent.futures import ThreadPoolExecutor
 import gpt_investor
@@ -22,7 +23,7 @@ LOCK=threading.Lock()
 REPRICE_LOCK=threading.Lock()
 SETTINGS=STORE/'settings.json'
 TOKEN=secrets.token_urlsafe(24)
-state={'busy':False,'phase':'','jobs':{},'started':None,'result':None}
+state={'busy':False,'phase':'','jobs':{},'missing':{},'started':None,'result':None}
 settings=load(SETTINGS,{'auto':True,'device':'auto'})
 JOBS={'us_data.py':'美国行情','asia_data.py':'港韩行情','macro_data.py':'汇率、利率及加密资产','facts.py':'美国财报','asia_facts.py':'亚洲财报','fund_data.py':'基金费用与持仓'}
 JOBS['options_data.py']='数字货币期权'
@@ -33,7 +34,7 @@ def today():return (now().date()-timedelta(days=1)).isoformat()
 def state_view():
     status=get('status')
     data=unpack(status) if status else {}
-    return dict(state,settings=settings,token=TOKEN,today=today(),snapshot=data,history=logs(),days=history('USD'),nextHour='01:00 UTC')
+    return dict(state,settings=settings,token=TOKEN,today=today(),snapshot=data,history=logs(),days=history('USD'),nextHour='01:00 UTC',settlement=True)
 def job(file,*args):
     if not (ROOT/file).is_file():return '资料未接入'
     state['jobs'][file]='更新中'
@@ -41,6 +42,8 @@ def job(file,*args):
         p=subprocess.run([sys.executable,'-u',str(ROOT/file),*args],cwd=ROOT,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=(3600 if file=='listed_data.py' else 600),text=True)
         (STORE/'logs').mkdir(exist_ok=True)
         (STORE/'logs'/(file+'.log')).write_text(p.stdout[-50000:])
+        if p.returncode and not args:
+            state.setdefault('missing',{}).update(read_missing(p.stdout,LISTED))
         return '完成' if p.returncode==0 else '部分来源未更新'
     except (OSError,subprocess.SubprocessError):
         return '连接超时，保留缓存'
@@ -56,7 +59,7 @@ def download_sources():
         list(pool.map(collect,[item for item in JOBS if item!='asia_facts.py']))
 
 def refresh(network=True):
-    state.update(started=now().isoformat(timespec='seconds'),jobs={},phase='下载公开行情' if network else '核对数据',result=None)
+    state.update(started=now().isoformat(timespec='seconds'),jobs={},missing={},phase='下载公开行情' if network else '核对数据',result=None)
     try:
         if network:
             download_sources()
@@ -66,13 +69,15 @@ def refresh(network=True):
         if network:
             state['phase']='更新股票和 ETF 期权，计算波动率与价格变化'
             state['jobs']['listed_data.py']=job('listed_data.py')
-        problems=sum(v!='完成' for v in state['jobs'].values())
-        state['result']='已更新' if not problems and not status['issues'] else '已更新可用数据，部分来源仍在使用缓存'
-        log({'ok':True,'summary':state['result'],'jobs':dict(state['jobs']),'snapshot':status})
+        absent=status.get('cashBasis',{}).get('missing')
+        if absent:state['missing']['价格或分红明细']=absent
+        problems=sum(v!='完成' for v in state['jobs'].values())+bool(absent)
+        state['result']='已更新' if not problems and not status['issues'] else '已更新可用数据，部分资料未更新。'
+        log({'ok':True,'summary':state['result'],'jobs':dict(state['jobs']),'missing':dict(state['missing']),'snapshot':status})
     except Exception as exc:
         msg=str(exc)[:145] if isinstance(exc,ValueError) else type(exc).__name__
         state['result']='未切换数据，保留上次完整记录。'+msg
-        log({'ok':False,'summary':state['result'],'jobs':dict(state['jobs'])})
+        log({'ok':False,'summary':state['result'],'jobs':dict(state['jobs']),'missing':dict(state['missing'])})
         print('Update failed:',repr(exc),flush=True)
     finally:
         state.update(busy=False,phase='')
@@ -147,6 +152,10 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith('/api/'):
             key=path[5:]
             if key=='status':data=encode(state_view())
+            elif key=='settlement':
+                data=get('settlement')
+                fallback=PUBLIC/'settlement.json.gz'
+                if not data and fallback.is_file():data=fallback.read_bytes()
             elif key=='options':data=encode(load(STORE/'options.json',[]))
             elif key=='delivery':data=encode(load(STORE/'delivery.json',{}))
             elif key=='gpt-status':

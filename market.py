@@ -248,7 +248,7 @@ class Market:
             p=a*fx*c[-1]/a[-1]
             out[s]=(d,p,fx)
         return out
-    def build(self,ccy,with_study=False):
+    def build(self,ccy,with_study=False,*,members=None):
         series=self.convert(ccy)
         rate='RATE_'+ccy
         rd,_,rp,_=self.values[rate]
@@ -338,6 +338,6 @@ class Market:
         # Empirical density: same domain and ordinate across the full universe, even for outliers.
         if with_study:
             from study import study
-            model['study']=study(panel)
+            model['study']=study(panel,members)
         return model,details,{'cor':np.round(np.clip(cor,-2,1),12).tolist(),'overlap':self.overlap,
                               'weeks':[[num(v,10) for v in row] for row in mat]}

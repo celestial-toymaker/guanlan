@@ -24,6 +24,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 import xml.etree.ElementTree as ET
+from source_status import report_missing
 
 HERE = Path(__file__).resolve().parent
 OUT = HERE / 'store' / 'funds.json'
@@ -427,7 +428,7 @@ class Fetcher:
         return data
 
 
-def refresh(symbol, prev, products, is_bond, is_commodity, get):
+def refresh(symbol, prev, products, is_bond, is_commodity, get, *, received=None):
     obj = dict(prev or {'asOf': None, 'source': None, 'url': None, 'fee': None,
                         'holdings': [], 'feeUrl': None, 'scope': 'none', 'coverage': None})
     lower = symbol.lower()
@@ -455,6 +456,8 @@ def refresh(symbol, prev, products, is_bond, is_commodity, get):
                                            url=url, fetchedAt=obj['feeFetchedAt'])
                 obj.update(fee=ratio, feeUrl=evidence, feeSource=issuer,
                            feeType=basis + ' Expense Ratio', feeFetchedAt=ISSUER_CHECKED)
+        if received is not None:
+            received.add('fees')
     if symbol in products:
         url, ratio = products[symbol]
         provider = 'iShares'
@@ -514,6 +517,8 @@ def refresh(symbol, prev, products, is_bond, is_commodity, get):
                        scope=('issuer' if symbol in products or symbol in SPDR else 'top25') if visible else 'unidentified',
                        coverage=round(sum(item[2] for item in visible), 6) if visible else None,
                        fetchedAt=now())
+            if received is not None and visible:
+                received.add('holdings')
         except Exception as exc:
             errors.append('holdings: ' + str(exc))
     if errors:
@@ -558,7 +563,7 @@ def check(path=OUT, requested=None):
     print('ETF cache verified', len(requested or symbols), 'funds,', count, 'positions')
 
 
-def update(path=OUT, fixtures=None, requested=None):
+def update(path=OUT, fixtures=None, requested=None, *, missing=None):
     assets, symbols = universe(requested)
     get = Fetcher(fixtures)
     prior = json.loads(path.read_text(encoding='utf-8')) if path.is_file() else {}
@@ -568,11 +573,21 @@ def update(path=OUT, fixtures=None, requested=None):
         print('iShares list unavailable', err, flush=True)
         products = {}
     def run(t):
+        received = set()
         if t not in products and prior.get(t, {}).get('feeSource') == 'iShares':
-            return t, prior[t]
-        return t, refresh(t, prior.get(t), products, t in assets['bond'], t in assets['commodity'], get)
+            return t, prior[t], received
+        item = refresh(t, prior.get(t), products, t in assets['bond'], t in assets['commodity'],
+                       get, received=received)
+        return t, item, received
+    results = {}
     with ThreadPoolExecutor(4) as pool:
-        results = dict(pool.map(run, [x for x in symbols if not requested or x in requested]))
+        for ticker, item, received in pool.map(run, [x for x in symbols if not requested or x in requested]):
+            results[ticker] = item
+            if missing is not None:
+                if 'fees' not in received:
+                    missing.setdefault('fees', []).append(ticker)
+                if 'holdings' not in received and ticker not in assets['commodity']:
+                    missing.setdefault('holdings', []).append(ticker)
     match_treasuries(results, results.get('AGG', prior.get('AGG', {})))
     prior.update(results)
     current = {s: prior[s] for s in symbols if s in prior}
@@ -598,4 +613,7 @@ if __name__ == '__main__':
     if args.check:
         check(requested=args.symbols)
     else:
-        update(requested=args.symbols)
+        pending = {}
+        update(requested=args.symbols, missing=pending)
+        if report_missing(**pending):
+            raise SystemExit(1)

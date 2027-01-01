@@ -38,10 +38,10 @@ def run(device='auto',dry=False,folder=STORE):
     start=time.monotonic()
     init()
     m=Market(folder=folder,device=device)
-    store=[];archives=[]
+    store=[];archives=[];members={}
     now=dt.datetime.now(dt.timezone.utc).isoformat(timespec='seconds')
     for ccy in CURRENCIES:
-        u,details,mat=m.build(ccy,True)
+        u,details,mat=m.build(ccy,True,members=members.setdefault(ccy,{}))
         print(ccy,u['counts'],round(time.monotonic()-start,2),flush=True)
         if min(u['counts'].values())<max(200, int(.9*len(m.index))):
             raise ValueError('有效覆盖不足，保留上次结果。'+ccy+' '+str(u['counts']))
@@ -54,8 +54,15 @@ def run(device='auto',dry=False,folder=STORE):
                 'currency':ccy,'method':u['method'],'policy':u['policy'],'terms':u['terms'],'assets':[{'symbol':x['symbol'],'price':x.get('price'),'latest':x.get('latest'),
                 'profile':details.get(x['symbol'],{}).get('basis'),'exposures':details.get(x['symbol'],{}).get('exposures'),
                 'stats':{k:{i:j for i,j in v.items() if i!='spark'} for k,v in x['stats'].items()}} for x in u['assets']]})))
+    from cash_events import settlement,verify_update
+    tape=settlement(m,members,now)
+    previous=get('settlement')
+    bundled=ROOT/'public'/'settlement.json.gz'
+    if not previous and bundled.is_file():previous=bundled.read_bytes()
+    verify_update(tape,unpack(previous) if previous else None)
+    store.append(('settlement',encode(tape)))
     store.append(('holdings',encode({k:v['holdings'] for k,v in m.fund.items() if v.get('holdings')})))
-    status={'updated':now,'asOf':m.asof,'total':len(m.index),'counts':u['counts'],'issues':m.issues,'version':VERSION,
+    status={'cashBasis':tape['coverage'],'updated':now,'asOf':m.asof,'total':len(m.index),'counts':u['counts'],'issues':m.issues,'version':VERSION,
             'duration':round(time.monotonic()-start,2),'engine':u['engine']}
     store.append(('status',encode(status)))
     if not dry:

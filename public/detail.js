@@ -4,12 +4,23 @@ import {historicalDistribution} from './machine.js'
 import {spotRisk} from './sensitivity.js'
 import {scoreCard,timingHTML,selectTrial,extraCards,exportColumns,exportValues} from './rating.js'
 import {fourScores,dimensions,axisContent} from './asset-view.js'
+import {assetCash,netStatement,netDrawdown,netCurve,netAssetChart,taxNotice,netExport,netColumns} from './net-view.js'
 let activeAxis=1,assetKey=''
 let chart='value',range=12,record=null,last=''
 const table=(head,rows)=>`<div class="scroll"><table class="dataTable"><thead><tr>${head.map(x=>'<th>'+x+'</th>').join('')}</tr></thead><tbody>${rows.map(row=>'<tr>'+row.map(x=>'<td>'+x+'</td>').join('')+'</tr>').join('')}</tbody></table></div>`
 const versus=(v,label)=>`<b class="${positive(v)}">${signed(v)} ${label}</b>`
 function draw(){
  const {st,x,d,b,bName}=record,cur=st.cur
+ if(st.account){
+  const active=chart==='value',pack=netAssetChart(st,x,b,range,chart,bName)
+  $('#accountPanel').innerHTML=`<div class="between"><h2>${active?'税后可取金额':'税后余额跌幅'}</h2>${seg([['value','税后余额'],['loss','下跌与恢复']],chart,'chart','图表内容')}</div>
+  ${pack.error?taxNotice(pack,x.symbol):`<p>${pack.desc}</p>${legend(pack.series)}<div class="plot" id="account"></div>`}
+  <div class="between chartBottom">${seg(ranges,range,'range','走势区间','periods')}<small>截至 ${st.data.asOf} · ${cur}</small></div>
+  <p class="hint">每个点都按当天卖出试算，买入数量固定。交易费只在买入和假设卖出时各算一次，分红留作现金。</p>`
+  if(!pack.error)lines($('#account'),pack.series,{format:n=>active?prices(n,cur):pct(n),area:true,axis:(a,n)=>active?fmt(a,n):fmt(a,n)+'%'})
+  cleanPlots()
+  return
+ }
  const sets=[sliceData(d,range,st.data.asOf),b?sliceData(b,range,st.data.asOf):null].filter(Boolean)
  const series=sets.map((v,i)=>({dates:v.dates,values:chart==='value'?normalize(v.values,10000):ddCurve(v.values),name:i?bName:x.name,color:i?'#8796ab':colors[0]}))
  const active=chart==='value',y=x.stats[st.term]
@@ -88,14 +99,15 @@ export async function openPage(ctx){
  <div class="stack"><section class="panel padded">
  <div class="between"><div class="priceLine compactPrice"><strong>${prices(x.price,c)}</strong><b class="${positive(x.daily)}">${pct(x.daily)}</b><small>当日 · ${c}</small></div>${termPicker()}</div>
  ${fourScores(dimensions(y,st.data.terms[t][2]),activeAxis)}
- <div class="between axisIntro"><p>${esc(x.about)}</p>${y.rank?tag(TERM[t][0]+'综合分 '+fmt(y.score,1)+' · 第 '+y.rank+' 名','blue'):''}</div>
- <div id="axisReader" aria-live="polite">${axisContent(x,d,st.data,t,activeAxis)}</div>
+ ${st.account?netStatement(assetCash(st,x),x.symbol,TERM[t][2]+' · 税后净回报'):''}
+ <div class="between axisIntro"><p>${esc(x.about)}</p>${y.rank?tag(TERM[t][0]+(st.account?'研究分 ':'综合分 ')+fmt(y.score,1)+' · 第 '+y.rank+' 名','blue'):''}</div>
+ <div id="axisReader" aria-live="polite">${axisContent(x,d,st.data,t,activeAxis,st)}</div>
  </section>
- <div class="wideSide"><section class="panel padded"><div id="accountPanel"></div>${y.rank?'<div class="divider"></div>'+drawdownText(y,c):''}</section>
+ <div class="wideSide"><section class="panel padded"><div id="accountPanel"></div>${y.rank?'<div class="divider"></div>'+ (st.account?netDrawdown(st,x):drawdownText(y,c)):''}</section>
  <section class="panel padded">${scoreCard(ctx,x,y,d)}</section></div>
- ${timingHTML(x,t,c,d)}
- ${extraCards(st.data,x,t,d)}
- ${spotRisk(x,c)}
+ ${timingHTML(x,t,c,d,st)}
+ ${extraCards(st.data,x,t,d,st)}
+ ${spotRisk(x,c,st.account)}
  <div class="dual"><section class="panel padded">${x.fund?fundSection(d.fund,x,ctx):companySection(d.fact,x)}</section>
  <section class="panel padded">${sourceDetail(x,d,ctx)}</section></div>
  ${y.rank?'<section class="panel padded" id="historyOnly"></section>':''}</div>`
@@ -107,12 +119,17 @@ export async function action(a,b,ctx){
  if(a==='axis'){
   activeAxis=+b.dataset.value
   $$('[data-do="axis"]').forEach(el=>el.setAttribute('aria-pressed',String(el===b)))
-  $('#axisReader').innerHTML=axisContent(x,d,st.data,st.term,activeAxis)
+  $('#axisReader').innerHTML=axisContent(x,d,st.data,st.term,activeAxis,st)
  }
  if(a==='range'){range=+b.dataset.value;draw()}
  if(a==='chart'){chart=b.dataset.value;draw()}
+ if(a==='pricesCSV'&&st.account){
+  const z=netCurve(st.account,x,range)
+  if(z?.error)return toast(z.error)
+  return csvFile(x.symbol+'-税后-'+st.cur,[['日期','可取金额 '+st.cur,'扣费前盈亏','过程费用','税款','净回报%'],...z.dates.map((dt,i)=>[day(dt),z.values[i],z.gross[i],z.charges[i],z.taxes[i],100*(z.values[i]/st.account.amount-1)])])
+ }
  if(a==='pricesCSV')csvFile(x.symbol+'-'+st.cur,[['日期','调整后价值 '+st.cur,'本地收盘 '+x.ccy,'本地复权 '+x.ccy],...d.dates.map((v,i)=>[day(v),d.values[i],d.native[i],d.adjusted[i]])])
- if(a==='readTrial')selectTrial(b,ctx.main,x,d,st.term,st.cur)
- if(a==='peers')csvFile('评分明细-'+st.term+'-'+st.cur,[['代码','名称',...exportColumns(st.data)],...st.data.assets.filter(z=>z.stats[st.term].rank).map(z=>[z.symbol,z.name,...exportValues(z.stats[st.term],st.data)])])
+ if(a==='readTrial')selectTrial(b,ctx.main,x,d,st.term,st.cur,st)
+ if(a==='peers')csvFile('评分明细-'+st.term+'-'+st.cur,[['代码','名称',...(st.account?netColumns():[]),...exportColumns(st.data)],...st.data.assets.filter(z=>z.stats[st.term].rank).map(z=>[z.symbol,z.name,...(st.account?netExport(assetCash(st,z)):[]),...exportValues(z.stats[st.term],st.data)])])
  if(a==='holdingsCSV'){const data=await ctx.cached('holdings');if(!data[x.symbol])return toast('暂时没有持仓记录。');csvFile(x.symbol+'-持仓',[['代码','名称','权重%'],...data[x.symbol]])}
 }

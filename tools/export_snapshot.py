@@ -39,10 +39,20 @@ def export(package, output):
                 return db.execute('SELECT payload FROM current WHERE key=?', (key,)).fetchone()[0]
             status = json.loads(gzip.decompress(read('status')))
             day = status['asOf']
+            row = db.execute("SELECT payload FROM current WHERE key='settlement'").fetchone()
+            ledger = row[0] if row else source('public/settlement.json.gz')
+            tape = json.loads(gzip.decompress(ledger))
+            if (tape['asOf'] != day or tape['updated'] != status['updated']
+                    or set(tape['symbols']) != symbols or set(tape['baskets']) != set(CCY)):
+                raise ValueError('分配记录或汇率和行情批次不符')
             stamp = datetime.fromisoformat(status['updated']).timetuple()[:6]
             manifest = {'format': 1, 'asOf': day, 'updated': status['updated'],
                         'version': status['version'], 'assets': len(symbols),
                         'currencies': list(CCY), 'archives': {}, 'reports': {}}
+
+            (output / 'settlement.json.gz').write_bytes(ledger)
+            manifest['settlement'] = {'bytes': len(ledger), 'sha256': hashlib.sha256(ledger).hexdigest(),
+                                      'events': tape['coverage']['events']}
 
             def write(name, records, compress=False):
                 path = output / name

@@ -68,7 +68,7 @@ def filed_test(panel,history,t,row,term):
     sort=lambda plus:sorted(changes,key=lambda z:(-(z[1]+(z[2] if plus else 0)),z[0]))[:10]
     return {'n':len(changes),'with':sort(True),'without':sort(False),'latest':max(v[3] for v in changes)}
 
-def study(panel):
+def study(panel, members=None):
     history=load(panel.m.store/'annual_filings.json',{})
     def score(t,term):
         if (t,term) not in cache:cache[t,term]=panel.rate(t,term)
@@ -98,6 +98,13 @@ def study(panel):
             losses=[num(maxdd(b),5) for b in baskets]
             constituents=[panel.syms[j] for j in picked]
             cas=num(float(panel.cash_between(t,u))*100)
+            if members is not None:
+                # Preserve the exact historical universe and the defensive contrast.
+                # They cannot be reconstructed from today's top ten.
+                members[f'{term}/{length}/{panel.day(t)}'] = {
+                    'order': [int(j) for j in current],
+                    'defensive': [int(j) for j in defensive[:10]],
+                }
             picks=set(constituents)
             later=px[ids,-1]-1
             rankcorr=spearman(row['score'],later)

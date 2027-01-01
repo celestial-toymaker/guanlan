@@ -4,6 +4,7 @@ import json, os, time
 from pathlib import Path
 import requests
 from us_data import ROOT, save
+from source_status import report_missing
 
 def filed_history(d):
     """Keep each filing's own comparative values, never substitute a later restatement."""
@@ -64,6 +65,7 @@ if __name__=='__main__':
     archive=ROOT/'store'/'annual_filings.json'
     history=json.loads(archive.read_text()) if archive.exists() else {}
     session=requests.Session()
+    pending=set(ciks)
     for symbol,cik in ciks.items():
         url=f'https://data.sec.gov/api/xbrl/companyfacts/CIK{int(cik):010d}.json'
         try:
@@ -78,9 +80,10 @@ if __name__=='__main__':
             x=extract(doc,url,symbol)
             data[symbol]=x
             save(out,data)
+            pending.discard(symbol)
             print(symbol,x['period'],x['filing'],x['bookPerShare'],flush=True)
         except Exception as e:
             print(symbol,str(e)[:140],flush=True)
             if isinstance(e,requests.HTTPError) and e.response.status_code in (429,403):break
         time.sleep(.5)
-    if len(data)<len(ciks)*.9: raise SystemExit(1)
+    if report_missing(filings=pending): raise SystemExit(1)

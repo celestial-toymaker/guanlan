@@ -4,7 +4,10 @@ import {scoreBars,summary,cashTrial,rankSpan,contributions,labels} from './ratin
 import {evidence} from './evidence.js'
 import {dimensions} from './asset-view.js'
 import {validBook,quoteTime,quoteProblem,rules,feesPage,restrictions} from './option-analysis.js'
-import {studyHTML,exportStudy} from './replay.js'
+import {studyHTML,exportStudy,renderStudy,exportPersonalStudy} from './replay.js'
+import {assetCash,netBrief,netColumns,netExport} from './net-view.js'
+import {compareCash,toDay} from './cash-ledger.js'
+import {sources,regions,marketSources,asReviewed} from './tax-rules.js'
 let studyPeriod=12,viewTerm=''
 const guidance=[
  '同样多赚 100 元，中间起伏小的得分更高。还会扣掉这段时间只收利息也能赚到的钱。',
@@ -48,6 +51,22 @@ function byClass(){
  ]
  return `<div class="classRules">${rows.map(([k,v])=>`<div><b>${k}</b><p>${v}</p></div>`).join('')}</div>`
 }
+function personalInfo(st){
+ if(!st.account)return ''
+ const {t,amount,tape}=st.account
+ const refs=[...new Set((regions[t.region].refs+' '+marketSources).split(' ').filter(Boolean))]
+ return `<section class="panel padded"><div class="between"><h2>按你能取回的钱比较</h2>${btn('tax','调整税费','settings')}</div>
+ <p>本金 ${prices(amount,st.cur)}。每项投资各算一笔，从本金中扣入金费和中转费，按交易单位买入，余款保留。卖出、换回和缴税后，连同没有投入的钱一起取出。可取金额减去本金，再除以本金，就是税后净回报。按这个数字排税后榜。</p>
+ <p>公开研究分继续表示市场走势、产品特点和交易条件。资产的价格、相关性、波动率和期权对市场变化的反应不随个人税率改变。下面的历史检验用过去的选股名单，按你的账户逐期计算。</p>
+ <details><summary>费用范围和计算顺序</summary>
+ <p>佣金按买卖两侧分别算。最低、封顶、固定费、每股或每张收费、平台费、价差、滑点和市场税费按交易地点计算。期权直接用卖方报价，避免再收一次价差。分红有预扣、收款费和换汇费，净值已扣的基金费用不重复收。托管费按持有天数和市值算。另计账户月费、年费、借款利息、出金和补充费用。没填的券商收费按零算。</p>
+ <p>按拆股调整后的价格计算买卖，分红按除息日另算现金，保留为现金。计税成本和卖出款分别按当期汇率折算，直接交易费用是否抵减应税收益由账户设置决定。年度亏损抵扣、免税额按收益类别合并使用。派息预扣、卖款预扣与本地补税分开列出。已扣的税不会自动退款。不同账户、历史年度和特殊产品的真实税单可能不同。</p>
+ <p>个别资产的卖出费、预扣和税率可在详情页修正。按今天的条件回看历史，每个独立试算年度都用填写的剩余额度。历史账单存在不同税率、预缴、资本返还或跨年结转时，按账单核对。</p></details>
+ <details><summary>本地资料和官方依据 · ${asReviewed}</summary>
+ <p>${esc(t.region)} · 计税币种 ${esc(t.home)}。${t.mode==='standard'?esc(regions[t.region].help):'使用自填的实际税率。'}</p>
+ <p>覆盖 ${tape.coverage.assets} 项资产，含对照基金共 ${fmt(tape.coverage.events,0)} 条现金分配记录。计税换汇取最近可用公布值。${Object.entries(tape.coverage.fx).map(([c,d])=>c+' '+d).join(' · ')}。</p>
+ <div class="links">${refs.map(k=>external(sources[k][1],sources[k][0])).join('')}</div></details></section>`
+}
 function methodPage(ctx){
  const {st,main}=ctx,d=st.data,t=st.term,r=d.method.rates,w=d.terms[t][2]
  if(t!==viewTerm){studyPeriod={short:1,mid:12,long:36}[t];viewTerm=t}
@@ -55,7 +74,7 @@ function methodPage(ctx){
  const y=x.stats[t],names=labels(d,x),axes=dimensions(y,w)
  const basic={short:'一个月后就要用钱，近期的表现、买卖是否方便更重要。',mid:'准备拿半年到一年，更看重换个日期买入后的结果，也把股价和公司实际赚的钱放在一起看。',long:'准备持有三到五年，公司赚多少钱、买入价格和长期费用占的分数更多。'}[t]
  main.innerHTML=`<div class="between pageHead"><div><h1>评分方法</h1><div class="subtitle">${d.asOf} · ${CUR[st.cur]}计价 · ${d.version}</div></div><div class="flex"><a class="btn" download="观澜评分方法.md" href="/method.md">${icon('file-down',16)} 计算说明</a>${ctx.termPicker()}</div></div>
- <div class="stack scoreMethod">
+ <div class="stack scoreMethod">${personalInfo(st)}
  <section class="panel padded"><div class="between"><h2>详情页的四项分数</h2><a class="external" href="#asset/${x.symbol}">${esc(x.name)} · ${TERM[t][0]} ${icon('arrow-right',15)}</a></div>
  ${table(['评分项目','分数','权重','贡献','比较内容'],axes.map((a,i)=>[a.name,fmt(a.score,1),a.weight+'%',fmt(a.score*a.weight/100,2),['涨幅和起伏、不同时间买入的结果','大跌时的损失，以及股市、利率、物价和债市变化的影响','价格、盈利或同类产品的持有条件','成交额和买卖时价格变化的大小'][i]]))}
  <p>四项满分各 100 分，按下面六项的原有比重合并。${axes.map(a=>fmt(a.score*a.weight/100,2)).join(' ＋ ')} ≈ ${fmt(y.score,2)} 分。未来投资价值衡量现有条件。详情中的利息、盈利和派息试算单独列出，不用它们预测回报。</p></section>
@@ -66,11 +85,11 @@ function methodPage(ctx){
  ${table(['计划持有',...d.policy.labels,'满分'],Object.entries(TERM).map(([term,a])=>[a[0]+' · '+a[1],...d.terms[term][2],100]))}
  <p>每项先按 100 分打分，再乘表中的比重。长期的估值和经营比重上升，短期更看重价格和成交。所有期限下跌表现至少占 22 分。这是本站对普通投资人承担风险的取舍，未按历史最高回报调参。</p></details>
  </section>
- <section class="panel padded"><div class="between"><h2>按实际数字算一遍</h2>${tag(TERM[t][0]+'第 '+y.rank+' 名','blue')}</div>
+ <section class="panel padded"><div class="between"><h2>${st.account?'公开研究分':'按实际数字算一遍'}</h2>${tag(TERM[t][0]+'第 '+y.rank+' 名','blue')}</div>
  <p><a class="external" href="#asset/${x.symbol}">${esc(x.name)} · ${x.symbol} ${icon('arrow-up-right',15)}</a></p><div class="scoreHero">${fmt(y.score,1)}<small> / 100</small></div>
- <p>${esc(contributions(y,w,names))}${esc(summary(x,t,st.cur))}</p>${scoreBars(d,t,y,x)}
+ <p>${esc(contributions(y,w,names))}${st.account?'':esc(summary(x,t,st.cur))}</p>${st.account?netBrief(assetCash(st,x),st.cur,x.symbol):''}${scoreBars(d,t,y,x)}
  <p class="hint">${y.parts.map((v,i)=>fmt(v*w[i]/100,2)).join(' + ')} ≈ ${fmt(y.score,2)} 分。总分用取整前的数值计算。</p>
- <p>${cashTrial(y,st.cur)}</p><p class="hint">${rankSpan(y)}用旧规则排第 ${y.oldRank} 名。</p></section></div>
+ <p>${st.account?'研究分使用未扣个人税费的市场记录。':cashTrial(y,st.cur)}</p><p class="hint">${rankSpan(y)}用旧规则排第 ${y.oldRank} 名。</p></section></div>
  ${marketOverview(d)}
  <section class="panel padded"><h2>各类投资的比较标准</h2><p>银行常靠吸收存款再放贷赚钱，和建厂买设备的公司分开比。算债券时，还得看利率涨了会跌多少。下列数字是“品种特点”这项里的分数，每行合计 100 分。</p>
  ${byClass()}<p class="hint">过去一年的派息包含已分出的钱，今后可能变化。债券价格对利率的反应靠估算。商品价格可能受合约到期换月影响。加密资产的成交只来自公开交易场所。</p></section>
@@ -81,7 +100,7 @@ function methodPage(ctx){
  <p>看名次是否稳定时，分别在涨幅与下跌表现之间、品种特点与换日买入之间，双向各转移 5 分。四次各只动一对，加原方案取最好、最差名次。旧规则只看走势、与利息相比的回报和波动之比、最大跌幅，短中长期比重分别为 50/25/25、35/35/30、20/40/40。</p></details>
  ${detailText.map(([title,...rows],i)=>`<details><summary>${i+1}. ${title} · ${w[i]} 分</summary>${rows.map(row=>`<p>${row}</p>`).join('')}</details>`).join('')}
  </section>
- <section class="panel padded" id="study">${studyHTML(d,studyPeriod)}</section>
+ <section class="panel padded" id="study">${studyHTML(d,studyPeriod,st)}</section>
  <section class="panel padded"><div class="between"><h2>从排名到组合</h2><a href="#portfolio" class="external">按我的金额试算 ${icon('arrow-right',15)}</a></div>
  <p>先按你的条件找出能买的投资，避开重复持仓，再把同样一笔钱分成几种配法。每种都算一遍赚了多少、行情差时亏了多少。比较结果能看到具体换了哪些资产，各多投或少投了多少钱。</p>
  <details><summary>比较不同配法和整笔资金的盈亏</summary>
@@ -110,14 +129,22 @@ function methodPage(ctx){
  <p>拖动滑杆可以改变现价、行权价、剩余天数、年波动率和利率。证券期权还可以改变派息率。钉板上是持有到期的模型分布，球只用来观察，价格和五项变化率单独算。下方另用同一张图比较实际日涨跌和固定的标准正态曲线。</p>
  <div class="links"><a class="external" href="#options">查看实际合约 ${icon('arrow-right',14)}</a>${external('https://www.theocc.com/clearance-and-settlement/clearing/equity-options-product-specifications','美股合约')}${external('https://www.theocc.com/clearance-and-settlement/clearing/etf-options','ETF 合约')}${external('https://www.hkex.com.hk/Products/Listed-Derivatives/Single-Stock/Stock-Options?sc_lang=zh-cn','港股合约')}${external('https://global.krx.co.kr/contents/GLB/02/0201/0201040402/GLB0201040402.jsp','韩股合约')}${external(rules,'Deribit 合约')}${external(feesPage,'Deribit 费率')}${external(restrictions,'Deribit 地区限制')}</div></details>
  </section>${evidence()}</div>`
+ renderStudy(st,studyPeriod)
 }
 const jobs={'us_data.py':'美国行情','asia_data.py':'港韩行情','macro_data.py':'汇率、利率及加密资产','facts.py':'美国财报和披露日期','asia_facts.py':'亚洲财报','fund_data.py':'基金费用与持仓','options_data.py':'数字货币期权','listed_data.py':'股票与 ETF 期权','environment_data.py':'国债和实际利率','company_data.py':'估值和现金流','product_data.py':'基金价格和派息'}
 const deviceLabel={auto:'自动选择',mps:'Apple Silicon · Metal / MPS',cuda:'NVIDIA · CUDA',cpu:'CPU 双精度'}
 const stamp=s=>s?new Date(s).toLocaleString('zh-CN',{hour12:false}):'—'
 let timer
 function jobTable(s){
- return `<div class="callout ${s.history?.[0]?.ok===false?'warn':''}">${esc(s.busy?s.phase||'正在启动更新':s.result||s.history?.[0]?.summary||(s.snapshot?.total?'已载入本机数据。':'等待首次更新'))}</div>
- ${Object.entries(s.jobs||{}).map(([k,v])=>kv(jobs[k]||esc(k),esc(v))).join('')}`
+ const last=s.history?.[0]
+ const report=s.busy||s.started?s:last||s
+ const pending=Object.entries(report.missing||{})
+ const partial=pending.length||Object.values(report.jobs||{}).some(v=>v!=='完成')
+ return `<div class="callout ${!s.busy&&(last?.ok===false||partial)?'warn':''}">${esc(s.busy?s.phase||'正在启动更新':s.result||last?.summary||(s.snapshot?.total?'已载入本机数据。':'等待首次更新'))}</div>
+ ${Object.entries(report.jobs||{}).map(([k,v])=>kv(jobs[k]||esc(k),esc(v))).join('')}
+ ${pending.length?`<details id="pendingSources" ${$('#pendingSources')?.open?'open':''}><summary>查看未更新的资料</summary>
+ <p class="hint">能查到上次记录的，仍显示原来的数据和日期。没有记录的项目暂时留空。</p>
+ ${pending.map(([name,codes])=>`<p><b>${esc(name)} · ${codes.length} 项</b><br>${codes.map(esc).join('、')}</p>`).join('')}</details>`:''}`
 }
 function watch(ctx){
  clearTimeout(timer)
@@ -146,8 +173,9 @@ async function dataPage(ctx){
  const time=new Date();time.setUTCHours(1,0,0,0)
  const scheduled=time.toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false})
  main.innerHTML=`<div class="between pageHead"><div><h1>数据与设置</h1><div class="subtitle">本机服务 · ${esc(meta.version||'等待首次载入')}</div></div>${btn('refresh',s.busy?'更新中':'立即更新','refresh-cw','primary',s.busy?'disabled':'')}</div>
- <div class="stack"><div class="dual"><section class="panel padded"><div class="between"><h2>更新状态</h2>${tag(s.busy?'更新中':st.stale?'历史快照':'本机数据库',st.stale?'loss':'gain')}</div>
+ <div class="stack">${personalInfo(st)}<div class="dual"><section class="panel padded"><div class="between"><h2>更新状态</h2>${tag(s.busy?'更新中':st.stale?'历史快照':'本机数据库',st.stale?'loss':'gain')}</div>
  ${kv('榜单截止日',ymd(meta.asOf))}${kv('上次计算时间',stamp(meta.updated))}${kv('可用资产',meta.total?meta.total+' 项':'暂无')}
+ ${meta.cashBasis?kv('可核对分红',meta.cashBasis.assets+' 项 · '+fmt(meta.cashBasis.events,0)+' 条分配记录'):''}
  ${Object.entries(d?.calendar||{}).map(([k,v])=>kv(MARKET[k]+'最近交易日',v)).join('')}
  <div id="jobState">${jobTable(s)}</div>
  ${missing.length?`<details open><summary>部分期限暂停评分 · ${missing.length} 项</summary>${missing.map(x=>kv(x.symbol,esc(x.issue||Object.values(x.stats).find(z=>z.issue)?.issue))).join('')}</details>`:''}
@@ -192,8 +220,8 @@ async function dataPage(ctx){
 export async function openPage(ctx){if(ctx.st.route==='methods')methodPage(ctx);else await dataPage(ctx)}
 export async function action(a,b,ctx){
  const {st,api}=ctx
- if(a==='study'){studyPeriod=+b.dataset.value;$('#study').innerHTML=studyHTML(st.data,studyPeriod)}
- if(a==='studyCSV')exportStudy(st.data,studyPeriod)
+ if(a==='study'){studyPeriod=+b.dataset.value;$('#study').innerHTML=studyHTML(st.data,studyPeriod,st);renderStudy(st,studyPeriod)}
+ if(a==='studyCSV')return st.account?exportPersonalStudy(st,studyPeriod):exportStudy(st.data,studyPeriod)
  if(a==='settings'||a==='refresh'){
   b.disabled=true
   try{
@@ -206,12 +234,24 @@ export async function action(a,b,ctx){
  if(a==='dataCSV'){
   const terms=Object.keys(TERM)
   const fields=terms.flatMap(t=>dimensions(null,st.data.terms[t][2]).map(v=>TERM[t][0]+v.name+'分'))
-  csvFile('观澜-全部资产-'+st.cur+'-'+st.data.asOf,[['代码','名称','交易所','计价货币','收盘','日期','短期分数','中期分数','长期分数',...fields,'主要对照','介绍','风险','来源'],...st.data.assets.map(x=>[x.symbol,x.name,x.exchange,st.cur,x.price,x.latest,...terms.map(t=>x.stats[t]?.score),...terms.flatMap(t=>dimensions(x.stats[t],st.data.terms[t][2]).map(v=>v.score)),x.bench,x.about,x.risk,x.feed])])
+  csvFile('观澜-全部资产-'+st.cur+'-'+st.data.asOf,[['代码','名称','交易所','计价货币','收盘','日期',...(st.account?terms.flatMap(t=>netColumns().map(k=>TERM[t][0]+k)):[]),'短期分数','中期分数','长期分数',...fields,'主要对照','介绍','风险','来源'],...st.data.assets.map(x=>[x.symbol,x.name,x.exchange,st.cur,x.price,x.latest,...(st.account?terms.flatMap(t=>netExport(assetCash(st,x,t))):[]),...terms.map(t=>x.stats[t]?.score),...terms.flatMap(t=>dimensions(x.stats[t],st.data.terms[t][2]).map(v=>v.score)),x.bench,x.about,x.risk,x.feed])])
  }
  if(a==='archive'){
   const data=await api('archive/'+st.cur+'/'+$('#archive').value)
+  const history={}
+  if(st.account){
+   for(const t of Object.keys(TERM)){
+    const list=data.assets.map(v=>{
+     const asset=st.by[v.symbol],y=v.stats[t]
+     const z=asset&&y?.rank&&y.start?compareCash(st.account,asset,toDay(y.start),toDay(data.asOf)):{error:'本期资料不足'}
+     history[v.symbol+'/'+t]=z
+     return z
+    }).filter(v=>!v.error).sort((a,b)=>b.roi-a.roi)
+    list.forEach((v,i)=>{v.rank=i&&Math.abs(list[i-1].roi-v.roi)<1e-12?list[i-1].rank:i+1})
+   }
+  }
   const cols=data.policy?.labels||['价格分','相对现金分','跌幅分']
   const axes=(y,t)=>cols.length===6&&data.terms?.[t]?.[2]?.length===6?dimensions(y,data.terms[t][2]):[]
-  csvFile('观澜-历史排名-'+st.cur+'-'+data.asOf,[['代码','日期','价格','币种','期限','名次','分数',...axes(null,'mid').map(v=>v.name+'分'),...cols,'有效权重%','规则版本'],...data.assets.flatMap(x=>Object.entries(x.stats).map(([t,y])=>[x.symbol,x.latest,x.price,data.currency,TERM[t][0],y.rank,y.score,...axes(y,t).map(v=>v.score),...(y.parts||cols.map(()=>null)),y.support,data.version]))])
+  csvFile('观澜-历史排名-'+st.cur+'-'+data.asOf,[['代码','日期','价格','币种','期限',...(st.account?netColumns():[]),'研究分名次','分数',...axes(null,'mid').map(v=>v.name+'分'),...cols,'有效权重%','规则版本'],...data.assets.flatMap(x=>Object.entries(x.stats).map(([t,y])=>[x.symbol,x.latest,x.price,data.currency,TERM[t][0],...(st.account?netExport(history[x.symbol+'/'+t]):[]),y.rank,y.score,...axes(y,t).map(v=>v.score),...(y.parts||cols.map(()=>null)),y.support,data.version]))])
  }
 }

@@ -1,6 +1,7 @@
 """Cross-check valuation and cash flow using dated trailing facts. Forward PE is only for separate scenarios."""
 import time,requests,re,datetime as dt,os,json
 from product_data import BASE,Page
+from source_status import report_missing
 OUT=BASE/'store'/'companies.json'
 FIELDS={'Earnings Yield':'ep','FCF Yield':'fcf','Dividend Yield':'distribution',
         'Return on Equity (ROE)':'roe','Return on Invested Capital (ROIC)':'roic',
@@ -40,12 +41,14 @@ def main():
     saved=json.loads(OUT.read_text()) if OUT.is_file() else {}
     g=json.loads((BASE/'symbols.json').read_text())
     symbols=g['reit'][5:]+g['hk']+g['kr']+g['us']
-    fail=0;skipped=0
+    fail=0
+    today=dt.datetime.now(dt.timezone.utc).date().isoformat()
+    pending={s for s in symbols if saved.get(s,{}).get('schema')!=2 or saved.get(s,{}).get('retrieved','')[:10]!=today}
     session=requests.Session()
     for code in symbols:
         now=dt.datetime.now(dt.timezone.utc)
         old=saved.get(code,{})
-        if old.get('schema')==2 and old.get('retrieved','')[:10]==now.date().isoformat():continue
+        if code not in pending:continue
         loc='quote/hkg/' if code.endswith('.HK') else 'quote/krx/' if code.endswith('.KS') else 'stocks/'
         url='https://stockanalysis.com/'+loc+code.lower().split('.')[0].replace('-','.')+'/statistics/'
         try:
@@ -59,13 +62,14 @@ def main():
             saved[code]=v
             tmp=OUT.with_suffix('.tmp');tmp.write_text(json.dumps(saved,separators=(',',':')))
             os.replace(tmp,OUT)
+            pending.discard(code)
             print(code,v['asOf'],len(v)-6,flush=True)
             fail=0
         except (ValueError,requests.RequestException) as e:
-            skipped+=1;fail+=1
+            fail+=1
             print(code,str(e)[:110],flush=True)
             if fail>=5 or isinstance(e,requests.HTTPError) and e.response.status_code in (403,429):break
         time.sleep(1.)
-    print('Coverage',len(saved),'of',len(symbols),'missing',skipped)
-    if fail>=5 or skipped>=10:raise SystemExit(1)
+    print('Coverage',len(saved),'of',len(symbols),'missing',len(pending))
+    if report_missing(companies=pending):raise SystemExit(1)
 if __name__=='__main__':main()

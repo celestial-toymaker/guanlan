@@ -4,6 +4,7 @@ import {loadListed,symbolFromId,modelReady,listedProblem,defaultListedExpiry} fr
 import {sideName} from './option-analysis.js'
 import {compareListed,per,quoteLabel,quotePanel,comparison,listedRisk,listedGreeks} from './listed-view.js'
 import {listedRows} from './listed-export.js'
+import {optionAccount} from './option-net.js'
 import {table} from './rating.js'
 
 let side='call',expiry=0,previous='',target=10,current=null,busy=false
@@ -105,11 +106,12 @@ export async function openListed(ctx,items,source){
  const dates=[...new Set(available.map(q=>q.expiry))].sort((a,b)=>a-b)
  if(!dates.includes(expiry))expiry=defaultListedExpiry(available)
  const base=available.find(v=>v.expiry===expiry)
- const group=base?compareListed(quotes,history,base,target,Date.now(),requested?.id):null
+ const account=optionAccount(st.account)
+ const group=base?compareListed(quotes,history,base,target,Date.now(),requested?.id,false,account):null
  const a=group&&(group.rows.find(v=>v.q.id===requested?.id)||group.pick||
   group.rows.slice().sort((a,b)=>Number(!!listedProblem(a.q,Date.now(),false))-Number(!!listedProblem(b.q,Date.now(),false))||Number(!modelReady(a.q))-Number(!modelReady(b.q))||Number(!a.q.ask)-Number(!b.q.ask)||Number(!a.q.bid)-Number(!b.q.bid)||Math.abs(a.q.K/a.q.S-1)-Math.abs(b.q.K/b.q.S-1))[0])
  const q=a?.q
- current={symbol,q,quotes,history,kr,pack:data.pack,expanded:false}
+ current={symbol,q,quotes,history,kr,account,pack:data.pack,expanded:false}
  const dateLabels=Object.fromEntries(dates.map(t=>{
   const row=available.find(v=>v.expiry===t)
   return [t,row.expiryDay+' · '+row.D+' 天'+(available.some(v=>v.expiry===t&&modelReady(v))?'':' · 暂无估价')]
@@ -139,7 +141,7 @@ export async function openListed(ctx,items,source){
  setupPicker(items,ctx,x)
  if(q&&modelReady(q))listedBoard($('#op'),q,series,null,ctx.api)
 }
-async function chainCSV({pack,quotes,history}){
+async function chainCSV({pack,quotes,history,account}){
  const now=Date.now()
  if(quotes.length>250&&typeof Worker==='function'){
   let worker
@@ -149,13 +151,13 @@ async function chainCSV({pack,quotes,history}){
     worker.onmessage=e=>resolve(e.data)
     worker.onerror=e=>{e.preventDefault();reject()}
     worker.onmessageerror=reject
-    worker.postMessage({pack,history,now})
+    worker.postMessage({pack,history,now,account})
    })
   }catch{
    // Local browsers without module workers can still export the same CSV.
   }finally{worker?.terminate()}
  }
- return listedRows(quotes,history,now)
+ return listedRows(quotes,history,now,account)
 }
 export async function handleListed(action,b,ctx){
  if(!current)return
@@ -169,7 +171,7 @@ export async function handleListed(action,b,ctx){
  }
  if(action==='listedRange'&&q){
   current.expanded=!current.expanded
-  const group=compareListed(quotes,history,q,target,Date.now(),q.id,current.expanded)
+  const group=compareListed(quotes,history,q,target,Date.now(),q.id,current.expanded,current.account)
   const host=$('#listedComparison')
   host.outerHTML=comparison(group,group.rows.find(a=>a.q.id===q.id),target)
   const wrap=$('#listedComparison .listedStrikes'),row=wrap.querySelector('.chosen')
@@ -178,7 +180,7 @@ export async function handleListed(action,b,ctx){
  }
  if(action==='listedCSV'&&q){
   b.disabled=true;b.textContent='正在生成…'
-  try{csvFile('观澜-'+symbol+'-期权试算-'+q.date,await chainCSV(current))}
+  try{csvFile('观澜-'+symbol+(current.account?'-税后':'')+'-期权试算-'+q.date,await chainCSV(current))}
   finally{b.disabled=false;b.textContent='导出 '+symbol+' 期权试算'}
  }
  if(action==='importKR')$('#krQuotes').click()

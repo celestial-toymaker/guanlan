@@ -7,11 +7,15 @@ import {expiryResult,DAY} from './option-analysis.js'
 import {contractPrice} from './pricing.js'
 import {spotHistory,expandChain} from './listed-analysis.js'
 
+import {compareCash,toDay,projectedMove,accountChange,optionLeg} from './cash-ledger.js'
+import {optionRisk,netReplay,replaySummary,annotateOption} from './portfolio-net.js'
+import {treatment} from './tax-math.js'
+
 function combine(p,model,choice,spot,position,details,reason){
  const op=position?{...position}:null
  const core=makePlan(model,choice,spot,details)
  if(!op)return {...core,optionReason:reason,spotValue:core.invested,spotAmount:p.amount}
- const money=x=>+x.toFixed(amountDigits(p.currency))
+ const money=x=>p.net?x:+x.toFixed(amountDigits(p.currency))
  const lines=core.lines.map(l=>({...l,weight:l.value/p.amount}))
  const fees=money(core.fees+op.fee),invested=money(core.invested+op.value)
  const portions=percentages([...lines.map(l=>l.value),op.value,core.cash,fees])
@@ -19,18 +23,19 @@ function combine(p,model,choice,spot,position,details,reason){
  const impact=portfolioImpact(choice.model,choice.selected,lines)
  // The full premium and both entry fees are reserved once. No diversification credit.
  const stressed=result=>{
-  const cases=[{key:'option',title:'只有期权亏完，其他价格不变',loss:money(op.cost+(result?.fees||0))}]
-  for(const row of result?.cases||[])cases.push({...row,title:row.title+'，期权也亏完',loss:money(op.cost+row.loss)})
+  const flat=p.net?(result?.cases?.at(-1)?.flatLoss??result?.worst?.loss??0):(result?.fees||0)
+  const cases=[{key:'option',title:'只有期权亏完，其他价格不变',loss:money(optionRisk(op)+flat)}]
+  for(const row of result?.cases||[])cases.push({...row,title:row.title+'，期权也亏完',loss:money(optionRisk(op)+row.loss)})
   return {cases,worst:cases.reduce((a,b)=>a.loss>=b.loss?a:b)}
  }
  const final=stressed(core)
- const before=stressed(lines.length?core.before:null)
- if(final.worst.loss>p.limit+1e-7||core.cash<0||Math.abs(fees+invested+core.cash-p.amount)>1e-4)throw Error('金额复核未通过')
- const summary='期权连同费用共用去 '+prices(op.cost,p.currency)+'。'+
+ const before=stressed(lines.length?core.before:p.net?core:null)
+ if(final.worst.loss>p.limit+1e-7||core.cash<0||Math.abs(fees+invested+core.cash-p.amount)>Math.max(1e-4,p.amount*1e-13))throw Error('金额复核未通过')
+ const summary=(p.net?'买期权和计入持有成本共需 ':'期权连同费用共用去 ')+prices(optionRisk(op),p.currency)+'。'+
   (lines.length?'假设这笔钱全亏了，其他持仓也遇到表中最差的情况，合计亏损约 '+prices(final.worst.loss,p.currency)+'。你能接受的亏损是 '+prices(p.limit,p.currency)+'，实际损失可能更大。':
   '如果到期没有收款，就亏掉这笔钱。余款保留为现金。'+(p.kinds.length>1?'其他资产没有通过本次筛选。':''))
- return {...core,...final,op,before,impact,lines,fees,invested,amount:p.amount,summary,note:null,
-  spotValue:core.invested,spotAmount:core.amount,cashPortion:portions.at(-2),costPortion:portions.at(-1)}
+ return annotateOption({...core,...final,op,before,impact,lines,fees,invested,amount:p.amount,summary,note:null,
+  spotValue:core.invested,spotAmount:core.amount,cashPortion:portions.at(-2),costPortion:portions.at(-1)},p)
 }
 
 export const RULE='GL-J2.2'
@@ -66,6 +71,19 @@ export function baskets(p,model,matrix){
  const scope=investorScope(p)
  const spot={...p,markets:scope.allowed}
  const choices=[],seen=new Set()
+ const after={}
+ if(p.net){
+  spot.netExclude={}
+  const a=p.net
+  for(const x of model.assets){
+   const tax=treatment(a.t,x),d=a.tape.assets[x.symbol],y=x.stats[p.term]
+   const why=tax.problem||(!d?'尚无价格与分配记录':tax.note&&d.events.length?tax.note:'')
+   if(why){spot.netExclude[x.symbol]=why;continue}
+   const z=y?.rank?compareCash(a,x,toDay(y.start),a.day):null
+   if(z?.error)spot.netExclude[x.symbol]=z.error
+   if(z&&!z.error)after[x.symbol]=-z.roi
+  }
+ }
  const style=(name,over={})=>{
   const result=selectAssets(model,matrix,{...spot,...over})
   const key=result.selected.map(x=>x.symbol).sort().join('|')
@@ -84,6 +102,7 @@ export function baskets(p,model,matrix){
  }
  const base=style('综合排名')
  if(base.selected.length){
+  if(p.net)style('看重税后净回报',{priority:after})
   const priority=i=>Object.fromEntries(model.assets.map(x=>{
    const y=x.stats[p.term]
    return [x.symbol,-(.5*(y?.score??0)+.5*metric(y,i))]
@@ -121,12 +140,21 @@ export function synchronized(model,p,ready,ds){
  for(let end=cutoff;end-days>=cutoff-1825;end-=days)dates.unshift({start:end-days,end})
  let valid=dates.map((_,i)=>i)
  const raw={},paths=new Map(),expiry=new Map()
+ const net=p.net?{account:p.net,options:new Map(),spot:{},legs:new Map(),errors:new Set()}:null
+ const by=net?Object.fromEntries(model.assets.map(x=>[x.symbol,x])):null
  for(const sym of symbols){
   const d=ds[sym]
   if(!d?.dates?.length)continue
   const values=pricePoints(dates,d,days).map(row=>row&&d.values[row[0]]>0&&d.values[row[1]]>0?d.values[row[1]]/d.values[row[0]]-1:null)
+  if(net){
+   net.spot[sym]=dates.map((t,i)=>{
+    const path=Number.isFinite(values[i])?projectedMove(p.net,by[sym],t.start,t.end):null
+    if(!path)values[i]=null
+    return path
+   })
+  }
   const count=values.filter(Number.isFinite).length
-  if(count<Math.min(12,Math.floor(.65*dates.length)))continue
+  if(count<Math.min(12,Math.floor(.65*dates.length))){if(net)delete net.spot[sym];continue}
   raw[sym]=values
   valid=valid.filter(i=>Number.isFinite(values[i]))
  }
@@ -143,9 +171,11 @@ export function synchronized(model,p,ready,ds){
    if(!row)return null
    const [i,j]=row
    if(!(d.native[i]>0&&d.native[j]>0))return null
-   const fx=q.listed&&q.ccy!==p.currency?rate(j)/rate(i):1
+   const change=net?accountChange(p.net,d.dates[i],d.dates[j],q.ccy||'USD'):null
+   if(net&&!change)return null
+   const fx=net?change.fx:q.listed&&q.ccy!==p.currency?rate(j)/rate(i):1
    if(!(fx>0&&Number.isFinite(fx)))return null
-   return {to:d.native[j]/d.native[i],fx,from:d.dates[i],end:d.dates[j]}
+   return {to:d.native[j]/d.native[i],fx,exitHome:change?.exitHome,from:d.dates[i],end:d.dates[j]}
   })
   expiry.set(k,points)
  }
@@ -162,15 +192,26 @@ export function synchronized(model,p,ready,ds){
   const {q}=o,k=key(q)
   if(!active.has(k))continue
   const points=expiry.get(k)
+  if(net){
+   const legs=valid.map(i=>{
+    const x=points[i],raw=expiryResult(q,q.S*x.to,p.cost)
+    return optionLeg(o.position,raw,x)
+   })
+   if(legs.some(l=>l.error))continue
+   net.options.set(o,legs)
+   paths.set(o,legs.map(l=>l.proceeds-l.exit.total-o.cost))
+   continue
+  }
   const flows=valid.map(i=>{
    const x=points[i],amount=expiryResult(q,q.S*x.to,p.cost).received*o.quantity*o.rate*x.fx
    return +amount.toFixed(amountDigits(p.currency))-o.cost
   })
   paths.set(o,flows)
  }
+ if(net)for(const sym of Object.keys(net.spot))net.spot[sym]=valid.map(i=>net.spot[sym][i])
  const count=valid.length
  const holdout=count>=20?Math.floor(count/5):0
- return {dates:valid.map(i=>dates[i]),spot,paths,days,holdout,train:count-holdout,cutoff}
+ return {dates:valid.map(i=>dates[i]),spot,paths,days,holdout,train:count-holdout,cutoff,net}
 }
 
 // Tail mean of nonnegative losses with fractional mass at the empirical quantile.
@@ -193,9 +234,11 @@ export function moneyStats(pnl,penalty){
 const keyOf=(plan,op)=>plan.lines.map(l=>l.x.symbol+'*'+l.quantity).sort().join('|')+(op?'@'+op.q.id+'*'+op.quantity:'')
 function spotInput(p,ready,o,trial){
  const debit=o?.cost||0,round=v=>+(v-debit).toFixed(amountDigits(p.currency))
+ if(p.net)return {...ready.spot,amount:p.amount-debit,limit:Math.max(0,p.limit-optionRisk(o)),optionReserved:!!o,testDays:ready.days,trial}
  return {...ready.spot,amount:round(p.amount),limit:round(p.limit),optionReserved:!!o,trial}
 }
 function replayAccount(core,o,common){
+ if(common.net)return netReplay(core,o,common)
  const parts=core.lines.map(l=>[l.value,common.spot[l.x.symbol]])
  if(parts.some(x=>!x[1]))return null
  const path=o?common.paths.get(o):null
@@ -211,13 +254,13 @@ function resolution(candidates,p,common){
  const {train}=common,blocks=common.dates.length
  const penalty=goals[p.goal]?.[1]??goals.balance[1]
  return (choice,core,o)=>{
+  const key=keyOf(core,o)
+  if(!key||candidates.has(key))return
   const pnl=replayAccount(core,o,common)
   if(!pnl||!blocks)return
   const training=pnl.slice(0,train),metrics=moneyStats(training,penalty)
-  const stress=(core.worst?.loss||0)+(o?.cost||0),fees=core.fees+(o?.fee||0),debit=o?.cost||0
+  const stress=(core.worst?.loss||0)+optionRisk(o),fees=core.fees+(o?.fee||0),debit=o?.cost||0
   if(stress>p.limit+1e-7||core.cash<0||Math.abs(core.invested+core.fees+core.cash+debit-p.amount)>Math.max(1e-4,p.amount*1e-13))return
-  const key=keyOf(core,o)
-  if(!key||candidates.has(key))return
   candidates.set(key,{...metrics,key,choice,o,stress,fees,debit,cash:core.cash})
  }
 }
@@ -258,7 +301,7 @@ function normalized(c,common,p){
  const share=lines.map(l=>l.value)
  if(o)share.push(o.value)
  const impacts=lines.map(l=>l.shocks[4]*l.value+l.fee)
- if(o)impacts.push(o.cost)
+ if(o)impacts.push(optionRisk(o))
  const paid=sum(share)
  const losses=sum(impacts)
  const path=o?common.paths.get(o):null
@@ -270,7 +313,7 @@ function normalized(c,common,p){
   mainRiskPct:ratio(losses?100*Math.max(...impacts)/losses:0),
   forwardScore:ratio(avg(y=>metric(y,2))),evidencePct:ratio(avg(y=>y.support??0,0)),
   effectiveBets:ratio(paid**2/sum(share.map(v=>v*v))),
-  feeBp:bp(c.fees),spreadPct:ratio(o?.spread*100||0),optionBp:bp(o?.cost||0),
+  feeBp:bp(c.net?.costs??c.fees),spreadPct:ratio(o?.spread*100||0),optionBp:bp(o?.cost||0),
   optionZeroPct:ratio(o?100*path.slice(0,n).filter(v=>v<=-o.cost+1e-9).length/n:0),
   liquidityScore:ratio(avg(y=>metric(y,3)))}
 }
@@ -283,7 +326,8 @@ function buildSummary(c,p,common){
  const rows=core.lines.map(l=>({symbol:l.x.symbol,quantity:l.quantity,value:l.value,fee:l.fee}))
  const ordered=train.slice().sort((a,b)=>a-b)
  const median=(ordered[Math.floor((train.length-1)/2)]+ordered[Math.floor(train.length/2)])/2
- const summary={key,option,rows,fees,cash,debit,pnl,stress,tail,average,median,robust,utility,worst,weights,exposure,
+ if(common.net&&!c.net)c.net=replaySummary(core,o,common)
+ const summary={key,option,rows,fees,cash,debit,pnl,...(c.net?{net:c.net}:{}),stress,tail,average,median,robust,utility,worst,weights,exposure,
   early:c.early,late:c.late,cappedMean:c.cappedMean,tweak:choice.tweak,
   wins:train.filter(v=>v>0).length,losses:train.filter(v=>v<0).length,check:test.length?mean(test):null,
   label:core.lines.length?choice.name+' · '+weightNames[choice.method]:o?'期权与现金':'全部留现金',
@@ -295,6 +339,9 @@ function buildSummary(c,p,common){
   const without={...moneyStats(plain.slice(0,common.train),goals[p.goal]?.[1]??goals.balance[1]),
     choice,core,o:null,cash:cash+debit,fees:core.fees,debit:0,pnl:plain,stress:core.worst?.loss||0,
     key:keyOf(core,null)||'cash',exposure:{}}
+  if(common.net&&!core.lines.length){
+   without.cash=p.amount;without.fees=0;without.stress=0
+  }
   without.weights=holdings(without,p)
   summary.without=buildSummary(without,p,common)
   summary.without.label=rows.length?'现货数量不变，期权成本留作现金':'保留现金'
@@ -362,6 +409,7 @@ export function jointSearch(p,model,ready,details){
   }
  }
  const list=[...candidates.values()].sort(order)
+ if(!list.length&&common.net?.errors.size)return {plain:{amount:p.amount,invested:0,fees:0,cash:p.amount,currency:p.currency,lines:[],removed:choice.removed,selected:[],note:[...common.net.errors].join('、')}}
  if(!list.length)return {plain:baseline(ready,p,model,details,ready.reason||'没有合约通过共同记录和额度检查。')}
  const required=!!(p.kinds.includes('期权')&&(p.optionId||p.optionRule==='require'||p.kinds.length===1))
  const eligible=required&&list.some(c=>c.o)?list.filter(c=>c.o):list
@@ -371,6 +419,7 @@ export function jointSearch(p,model,ready,details){
   const t=spotInput(p,ready,c.o,true)
   c.core=makePlan(model,c.choice,t,details)
   c.pnl=replayAccount(c.core,c.o,common)
+  if(common.net)c.net=replaySummary(c.core,c.o,common)
   c.weights=holdings(c,p);c.exposure=riskUnits(c,p)
   return c
  }
@@ -415,6 +464,7 @@ export function jointSearch(p,model,ready,details){
  }
  ref('规则首选',champion)
  ref('第二名',eligible[1])
+ if(p.net)ref('看重税后净回报',list.find(c=>c.choice.name==='看重税后净回报'))
  if(include){ref('不买期权',list.find(c=>!c.o));ref('买期权',list.find(c=>c.o))}
  ref('分散波动',list.find(c=>!c.o&&c.choice.name==='综合排名'&&c.choice.method==='risk'))
  ref('平均分配',list.find(c=>!c.o&&c.choice.name==='综合排名'&&c.choice.method==='equal'))

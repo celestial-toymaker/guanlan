@@ -1,0 +1,93 @@
+/* Cash comparison and local settings */
+.taxStrip{border-top:1px solid var(--hair);background:#fbfcff;color:var(--muted);font-size:12px}
+.taxStrip .wrap{min-height:38px;gap:14px}
+.taxStrip .wrap>div{display:flex;align-items:center;gap:15px;flex-wrap:wrap}
+.taxStrip .wrap>div+div{flex:none}
+.taxStrip b{font-weight:560;color:#465c7d}
+.taxStrip button{font-size:12px;padding:5px 0}
+.taxStrip .txEdit,.taxStrip.active b{color:var(--blue2);font-weight:600}
+.taxStrip.active{background:#f7faff}
+.taxStrip .txEdit:hover,.netNote button:hover{text-decoration:underline}
+#dialog:has(#taxForm){width:min(790px,96vw);max-height:92dvh;padding:0;overflow:auto}
+#dialog:has(#taxForm)>.modal-head{margin:0;padding:18px 26px 8px}
+#taxForm{font-size:13px;color:var(--text)}
+#taxContent{padding:10px 26px 24px}
+#taxBar{position:sticky;bottom:0;padding:14px 26px;background:white;border-top:1px solid var(--line);display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;z-index:1}
+#taxBar .hint{font-size:11px}
+#taxError{position:sticky;bottom:78px;color:#a33332;background:#fff5f4;padding:9px 26px;font-size:13px;z-index:2}
+.txGrid{display:grid;gap:14px 18px;grid-template-columns:repeat(3,minmax(0,1fr));margin:13px 0}
+.txGrid:has(>:nth-child(2):last-child),#taxContent>.txGrid:first-child{grid-template-columns:repeat(2,minmax(0,1fr))}
+#taxContent>.txGrid:first-child{margin:0 0 9px}
+#taxContent .txTabs{gap:25px;padding:0;margin-bottom:17px}
+#taxContent .txTabs button{font-size:13px;padding:12px 0}
+#taxContent .field{font-size:12px;justify-content:flex-end;gap:6px}
+#taxContent .field select,#taxContent .field input{height:38px;font-size:13px}
+#taxContent .field input[type=number]{appearance:textfield;padding-right:43px}
+#taxContent .field input::-webkit-inner-spin-button{appearance:none}
+.txInput{position:relative;display:block}
+.txInput i{position:absolute;right:10px;top:9px;font:500 12px/20px Inter;color:var(--muted);pointer-events:none}
+.txText{display:flex;flex-direction:column;justify-content:space-between;padding:0 0 8px;gap:8px}
+.txText b{font-size:14px}
+.txExplain{padding:12px 15px;border-radius:8px;color:#3c557b;background:#f5f8fe;line-height:1.8;font-size:13px;margin:12px 0}
+.txReadout{display:flex;align-items:baseline;gap:7px;flex-wrap:wrap}
+.txReadout b{color:var(--ink);font-size:15px}
+.txReadout i{width:10px}
+.txGrid .check{align-self:center}
+.txGroup{margin:20px 0 12px;padding-top:17px;border-top:1px solid var(--hair)}
+.txGroup h3{font-size:14px;margin-bottom:10px}
+.txProse{margin-top:10px}
+.txChecks{display:grid;gap:5px;margin:6px 0}
+#taxForm .links,.txRefs .links{gap:9px 16px;margin:10px 0}
+#taxForm .external,.txRefs .external{font-size:12px}
+#taxContent summary{font-weight:570}
+.netNote{margin:-7px 0 14px;display:flex;align-items:baseline;gap:16px;flex-wrap:wrap;font-size:12px;color:var(--muted)}
+.netNote details{margin:0;border:0;font-size:12px}
+.netNote summary{padding:0;color:var(--blue2)}
+.netNote details[open]{width:100%}
+.netNote details[open] div{line-height:2}
+.netNote button,.netRanking .returnCell button{font-size:12px;color:var(--blue2);padding:1px 3px}
+.netBrief{border-block:1px solid var(--hair);margin:13px 0;padding:10px 0;font-size:12px;color:var(--muted)}
+.netBrief .between:first-child b{font-size:18px;color:var(--ink)}
+.netBrief .between b{font-size:14px}
+.netBlank{display:grid;height:100%;place-items:center;font-size:13px;color:var(--muted)}
+.netStatement{margin:14px 0 20px;border:1px solid #dce6f7;border-radius:10px;background:#fafcff;padding:16px 18px}
+.netStatement h3,.netStatement .between h3{font-size:15px;margin:0}
+.netStatement .btn.ghost,.netMissing .btn.ghost{height:24px;padding:0;color:var(--blue2);font-size:12px}
+.netStatement .metrics{grid-template-columns:repeat(4,minmax(0,1fr));margin:12px 0 17px}
+.netStatement .metric strong{font-size:clamp(17px,1.5vw,22px)}
+.netStatement h4{margin:14px 0 7px}
+.netStatement .hint{margin:9px 0 0}
+.netStatement .dataTable th{background:#f3f7fd}
+.txBreak{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:22px}
+.cashBar{height:5px;overflow:hidden;border-radius:2px;display:flex;gap:1px;width:100%}
+@media(max-width:800px){
+ .taxStrip .txWide{display:none}
+ .netStatement .metrics{grid-template-columns:1fr 1fr}
+ .netNote{gap:6px;line-height:1.6}
+ .txGrid{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:600px){
+ .taxStrip .wrap{gap:6px;min-height:34px}
+ .taxStrip .wrap>div{gap:0 10px}
+ .taxStrip button,.taxStrip{font-size:11px}
+ .taxStrip.active .wrap>div:first-child{display:grid;padding:5px 0;gap:1px}
+ .txBreak{display:block}
+ .netStatement{padding:13px}
+ .netStatement .metric strong{font-size:16px}
+ #dialog:has(#taxForm)>.modal-head,#taxContent,#taxBar{padding-inline:16px}
+ #taxContent .txTabs{justify-content:space-between;gap:10px}
+ #taxContent .txTabs button{font-size:12px}
+ #taxBar{padding-block:8px;gap:6px}
+ #taxBar>.flex{width:100%;justify-content:flex-end}
+ #taxBar .primary{flex:1}
+ #taxBar .hint{font-size:10px}
+ #taxError{bottom:106px;padding:8px 16px}
+ .txGrid{gap:10px}
+ #taxContent .field select{padding-inline:6px}
+ .netRanking .scoreCell{width:16%}
+ .netRanking .returnCell{width:24%}
+}
+@media(max-width:355px){
+ .txGrid{grid-template-columns:1fr}
+ #taxContent .txTabs{gap:7px}
+}

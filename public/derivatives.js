@@ -8,6 +8,9 @@ import {isCoin,listedEntry,listedProblem,marketFromSymbol,defaultListedExpiry} f
 import {listedPosition,fxBetween} from './listed-position.js'
 import {shortName} from './listed-view.js'
 import {eligibleContracts,optionBudget} from './contracts.js'
+import {optionPosition as ticket} from './cash-ledger.js'
+import {optionInPlan} from './net-view.js'
+import {optionRisk} from './portfolio-net.js'
 export {findOption} from './contracts.js'
 export {prepareAllocation,finalizeAllocation} from './joint.js'
 
@@ -15,17 +18,19 @@ export function contractSummary(p,model,quotes,now=Date.now()){
  if(!p.kinds.includes('期权')||isCoin(p.underlier)||!p.optionId)return ''
  const q=quotes.find(x=>x.id===p.optionId&&x.asset===p.underlier&&(p.optionSide==='both'||x.side===p.optionSide))
  if(!q)return '<div class="callout warn">原合约的报价暂不可用，请在期权设置中重新选择。</div>'
- const cost=listedEntry(q,p.cost>=0&&p.cost<100?p.cost:0).cost
+ const entry=listedEntry(q,p.cost>=0&&p.cost<100?p.cost:0),cost=entry.cost
  const currency=CUR[p.currency]?p.currency:q.ccy
  const rate=fxBetween(model,q.ccy,currency)
+ const position=p.net&&ticket(p.net,q,entry,q.min,rate)
+ const debit=position?position.cost+position.carry:cost*rate
  const cap=optionBudget(p),money=x=>prices(x,currency,amountDigits(currency))
  const budget=p.amount>0&&p.limit>=0&&p.currency&&p.budget>0&&rate
  const deny=listedProblem(q,now,false)||optionsAccess({...p,enabled:true})||
   (p.term==='short'&&q.expiry-now>31*DAY?'到期日超过短期计划的 31 天。':'')
- const note=deny||(budget&&cost*rate>cap?`按当前条件，期权最多可用 ${money(cap)}，还不够买一张。`:
+ const note=deny||position?.error||(budget&&debit>cap?`按当前条件，期权最多可用 ${money(cap)}，还不够买一张。`:
   p.enabled?'已确认交易权限。生成组合后可查看这笔期权对账户的影响。':'请在期权设置中确认交易权限和全损风险。')
  return `<div class="contractPreview between"><div><strong>已选合约　${esc(shortName(q))}</strong>
- <p>每张 ${q.size} 股，买入一张最多亏 ${prices(cost,q.ccy,amountDigits(q.ccy))}${currency!==q.ccy&&rate?'（约 '+money(cost*rate)+'）':''}。${esc(note)}</p></div>
+ <p>每张 ${q.size} 股，${position?position.error?'税费条件不完整':'买入并持有一张需 '+money(debit)+'，账户固定费另计':`买入一张最多亏 ${prices(cost,q.ccy,amountDigits(q.ccy))}${currency!==q.ccy&&rate?'（约 '+money(cost*rate)+'）':''}`}。${esc(note)}</p></div>
  ${btn('focusOption','查看期权设置','arrow-right','ghost')}</div>`
 }
 
@@ -78,20 +83,20 @@ export function optionPosition(plan,p){
  const cash=v=>prices(v,c,amountDigits(c)),num=v=>prices(v,c,Math.abs(v)<.01?6:4)
  const same=plan.lines.find(l=>l.x.symbol===q.asset+'-USD')
  const combined=rate*(quantity*model.delta+(same?.quantity||0))
- const path=[-.2,-.1,-.05,0,.05,.10,.20].map(move=>{
+ const path=a.netExample?[]:[-.2,-.1,-.05,0,.05,.10,.20].map(move=>{
   const v=outcome(q,move,p.cost),profit=v.profit*scale,spot=move*(same?.value||0)
   return [pct(move*100,0),cash(profit),pct(100*v.roi),cash(profit+spot),pct(100*(profit+spot)/plan.amount)]
  })
  const raw=100*a.scenario.roi
  return `<div class="positionOption">
  <div class="between"><h3>${esc(q.id)} · ${sideName(q)}</h3><a class="external" href="#options/${q.id}/${p.move}">查看这份合约 ${icon('arrow-right',14)}</a></div>
- <p>${a.manual?'按指定的合约试算。':'把这份合约和现货一起比较后入选。'}${esc(a.note)}如果 ${q.asset} 到期${direction(q)>0?'涨':'跌'} ${p.move}%，这笔期权扣费后${a.profit>=0?'赚':'亏'} <b>${cash(Math.abs(a.profit))}</b>，期权净收益率 <b class="${positive(raw)}">${pct(raw)}</b>，相当于全部本金的 ${pct(100*a.profit/plan.amount)}。</p>
- <div class="metrics">${metric('买入 '+quantity+' 份',cash(a.value),'另付费用 '+cash(a.fee))}${metric('回本结算价',prices(a.even),pct(100*(a.even/q.S-1)))}${metric('可能全部亏掉',cash(a.cost),'过去 '+(a.hist?.n||0)+' 段中有 '+(a.hist?.zeros||0)+' 段全损','loss')}</div>
+ <p>${a.manual?'按指定的合约试算。':'把这份合约和现货一起比较后入选。'}${esc(a.note)}如果 ${q.asset} 到期${direction(q)>0?'涨':'跌'} ${p.move}%，${a.netExample?'加上期权后，税后可取金额比不买期权时':'这笔期权扣费后'}${a.netExample?(a.profit>=0?'多':'少'):(a.profit>=0?'赚':'亏')} <b>${cash(Math.abs(a.profit))}</b>，期权净收益率 <b class="${positive(raw)}">${pct(raw)}</b>，相当于全部本金的 ${pct(100*a.profit/plan.amount)}。</p>
+ <div class="metrics">${metric('买入 '+quantity+' 份',cash(a.value),'另付费用 '+cash(a.fee))}${metric('回本结算价',a.even==null?'无法回本':prices(a.even),a.even==null?'':pct(100*(a.even/q.S-1)))}${metric(a.netExample?'买入和持有成本':'可能全部亏掉',cash(optionRisk(a)),'过去 '+(a.hist?.n||0)+' 段中有 '+(a.hist?.zeros||0)+' 段全损','loss')}</div>
  <p class="hint">报价时间 ${quoteTime(q.timestamp)}。${dayISO(q.expiry)} 到期后按现金处理，不自动续买。${c!=='USD'?'按报价时币价换算美元，再用 '+fmt(rate,6)+' '+CUR[c]+' / 美元换算，假设汇率不变。':''}实际交易用 ${q.asset} 结算。买入数量不超过卖方第一档挂出的 ${q.askSize} 份。</p>
- <details><summary>到期时对整个账户的影响</summary>
+ ${a.netExample?optionInPlan(a,p):`<details><summary>到期时对整个账户的影响</summary>
  <p>只让 ${q.asset} 变动，${same?'同种现货按相同比例变动，':''}其他持仓按原价不动。表中已扣期权费用，其他持仓的买入费用不重复列入。</p>
  ${table(['标的涨跌','期权净盈亏','期权收益率','账户增减','占总本金'],path)}
- <p>按所选涨跌幅算，到期拿回 ${cash(a.payout)}，与买入成本 ${cash(a.cost)} 比较。收益率按取整前的金额计算，单项金额四舍五入后可能相差一个最小货币单位。</p></details>
+ <p>按所选涨跌幅算，到期拿回 ${cash(a.payout)}，与买入成本 ${cash(a.cost)} 比较。收益率按取整前的金额计算，单项金额四舍五入后可能相差一个最小货币单位。</p></details>`}
  <details><summary>按持有数量计算的五项价格变化</summary>
  <p>仅重估这份期权和同种现货，费用不再重复扣除。${same?'本组合还持有 '+same.quantity+' 枚 '+q.asset+'。假设现货和指数价同步变动。':''}</p>
  ${kv('标的涨 1 美元，账户约变化 · Delta',num(combined))}

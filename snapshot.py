@@ -23,6 +23,11 @@ def require(condition, message):
         raise ValueError('随附数据校验未通过。' + message)
 
 
+def income_path(base):
+    local = base / 'settlement.json.gz'
+    return local if local.is_file() else base.parent / 'public' / 'settlement.json.gz'
+
+
 def verify(base=BASE, *, reports=True):
     manifest = json.loads((base / 'manifest.json').read_bytes())
     require(manifest['format'] == 1 and set(manifest['currencies']) == CURRENCIES, '版本或币种不匹配。')
@@ -37,6 +42,17 @@ def verify(base=BASE, *, reports=True):
         require(path.is_file() and path.stat().st_size == expected['bytes'], name + ' 缺失或长度不对。')
         with path.open('rb') as f:
             require(hashlib.file_digest(f, 'sha256').hexdigest() == expected['sha256'], name + ' 内容损坏。')
+    if 'settlement' in manifest:
+        info = manifest['settlement']
+        path = income_path(base)
+        require(path.is_file() and path.stat().st_size == info['bytes'], '分红与汇率文件缺失或长度不对。')
+        with path.open('rb') as f:
+            require(hashlib.file_digest(f, 'sha256').hexdigest() == info['sha256'], '分红与汇率内容损坏。')
+        tape = unpack(path.read_bytes())
+        require(tape['format'] == 1 and tape['asOf'] == manifest['asOf'] and
+                tape['updated'] == manifest['updated'] and set(tape['baskets']) == CURRENCIES
+                and len(tape['symbols']) == manifest['assets'] and
+                tape['coverage']['events'] == info['events'], '分红与行情批次不一致。')
     return manifest
 
 
@@ -122,6 +138,8 @@ def install(db, root=ROOT, base=BASE):
                         db.execute('INSERT OR REPLACE INTO current VALUES (?,?)', (key, z.read(entry)))
                         expected_keys.remove(key)
         require(not (expected_keys or expected_archive or expected_files), '部分结果缺失。')
+        if 'settlement' in manifest:
+            db.execute("INSERT OR REPLACE INTO current VALUES ('settlement', ?)", (income_path(base).read_bytes(),))
     return True
 
 

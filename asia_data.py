@@ -23,6 +23,7 @@ from xml.etree import ElementTree as ET
 from zipfile import ZipFile
 
 import requests
+from cash_events import distributions, merge_events
 
 ROOT = Path(__file__).resolve().parent
 HK = [x + ".HK" for x in (
@@ -38,7 +39,7 @@ BENCHMARKS = ["069500.KS", "2800.HK"]
 QUOTES = SYMBOLS + BENCHMARKS
 HKEX = "https://www.hkex.com.hk/eng/services/trading/securities/securitieslists/ListOfSecurities.xlsx"
 KRX = "https://global.krx.co.kr/contents/GLB/01/0109/0109000000/guide_to_trading_in_the_korean_stock_market.pdf"
-YAHOO = "https://query1.finance.yahoo.com/v8/finance/chart/{symbol}?range={period}&interval=1d&events=div%2Csplits"
+YAHOO = "https://query1.finance.yahoo.com/v8/finance/chart/{symbol}?range={period}&interval=1d&events=div%2Csplits%2CcapitalGains"
 NAVER = "https://api.stock.naver.com/chart/{part}/day?startDateTime={since}0000&endDateTime={until}2359"
 DAILY = "https://m.stock.naver.com/api/stock/{code}/price?pageSize=20&page={page}"
 # KRX's ex-rights date is absent from the primary vendor's split calendar.
@@ -177,8 +178,9 @@ def parse_quotes(payload, symbol, now):
     live = dt.datetime.fromtimestamp(meta["regularMarketTime"], tz=LOCAL[suffix]).date().isoformat()
     ev = {
         dt.datetime.fromtimestamp(e["date"], tz=LOCAL[suffix]).date().isoformat()
-        for kind in ("dividends", "splits") for e in result.get("events", {}).get(kind, {}).values()
+        for kind in ("dividends", "splits", "capitalGains") for e in result.get("events", {}).get(kind, {}).values()
     }
+    meta["_cash"] = distributions(result, LOCAL[suffix], max(bars))
     return meta, bars, live, ev
 
 
@@ -388,6 +390,7 @@ def compile_record(symbol, now, meta, bars, live, events, naver, previous, lot_d
         "note": "".join(sources),
         "repairs": repaired,
         **({"dailyTape": tape, "exRightsSources": EX_RIGHTS.get(symbol, {})} if tape else {}),
+        "cashEvents": merge_events([] if full else previous.get("cashEvents", []), meta.get("_cash", []), min(bars)),
         "rows": rows,
         "retrievedAt": now.astimezone(UTC).isoformat(timespec="seconds"),
         "fullRefresh": now.date().isoformat() if full else previous["fullRefresh"],
@@ -397,7 +400,7 @@ def compile_record(symbol, now, meta, bars, live, events, naver, previous, lot_d
 def update_symbol(symbol, store, now, lot_date, force_full=False):
     path = store / "raw" / (symbol + ".json")
     prior = load(path)
-    full = force_full or not prior or not prior.get("fullRefresh")
+    full = force_full or not prior or not prior.get("fullRefresh") or "cashEvents" not in prior
     if not full:
         full = (now.date() - dt.date.fromisoformat(prior["fullRefresh"])).days >= 30
     def quote(period):

@@ -1,6 +1,9 @@
 import {fmt,esc,pct,prices,short,CUR,TERM,metric,tag,external,dateNum,minus,lookup,day,positive} from './base.js'
 import {simpleBasis,table,labels} from './rating.js'
 
+import {compareCash,hurdleAfter,dealing,accountEntry} from './cash-ledger.js'
+import {assetCash,adjustedRisk,taxNotice,netTrials,spotScenario} from './net-view.js'
+
 const groups=[[0,1],[2,3],[4],[5]]
 const names=['过去表现','风险控制','未来投资价值','交易便利性']
 const refs={
@@ -47,7 +50,7 @@ export function monthlyRecord(d,asOf){
  const changes=rows.map(r=>r.ret)
  return {rows,n:changes.length,red:changes.filter(a=>a<0).length,worst:changes.length?Math.min(...changes):null}
 }
-function riskEvidence(x,d,c,y,m){
+function riskEvidence(x,d,c,y,m,account){
  const b=d.basis||{},co=b.company||{},fund=d.fund,observed=[]
  const nonBank=!x.fund&&x.market!=='CR'&&x.sector!=='金融'
  if(numeric(co.shares)&&co.shares>-100){
@@ -65,12 +68,12 @@ function riskEvidence(x,d,c,y,m){
   const local=d.adjusted[trough]/d.adjusted[peak],total=d.values[trough]/d.values[peak]
   observed.push(`${y.peak} 到 ${y.trough}，按${CUR[x.ccy]}算回报 ${pct(100*(local-1))}，期间${CUR[x.ccy]}兑${CUR[c]}变动 ${pct(100*(total/local-1))}。两项连乘后，换回${CUR[c]}的回报为 ${pct(100*(total-1))}。`)
  }
- const rows=m.rows.map(r=>[day(r.start),day(r.end),pct(r.ret*100),prices(r.ret*10000,c)])
+ const rows=m.rows.map(r=>[day(r.start),day(r.end),pct(r.ret*100),prices(r.profit??r.ret*10000,c)])
  return `<details><summary>近一年逐月损益和持有风险记录</summary>
- ${observed.map(t=>'<p>'+t+'</p>').join('')}
+ ${account?'<p>以下市场数据说明价格和产品本身的风险。逐月盈亏按你的税费计算。</p>':''}${observed.map(t=>'<p>'+t+'</p>').join('')}
  <div class="links">${external(co.url,co.asOf+' 公司数据')}${external(fund?.url,'持仓来源')}${external(fund?.feeUrl,'费用来源')}</div>
- <p>每一行都假设在起点投入 ${prices(10000,c,0)}，只算到下一次观察日。亏损次数只反映这一年。按榜单日期逐月往前取同一天，休市最多回看 7 天，缺少收盘记录的月份跳过。</p>
- ${rows.length?table(['起点','终点','含分红回报','这段时间的盈亏'],rows):'<p>没有完整的月度记录。</p>'}</details>`
+ <p>每一行都假设在起点投入 ${prices(account?.amount??10000,c)}，只算到下一次观察日。${account?'每月各算一次买卖、入金和出金，资料不全或买不起的月份跳过。':''}亏损次数只反映这一年。按榜单日期逐月往前取同一天，休市最多回看 7 天，缺少收盘记录的月份跳过。</p>
+ ${rows.length?table(['起点','终点',account?'税后回报':'含分红回报','这段时间的盈亏'],rows):'<p>没有完整的月度记录。</p>'}</details>`
 }
 function structure(x,d,c){
  const b=d.basis||{},rows=b.rows||[],by=label=>rows.find(v=>v.label===label&&numeric(v.value)),money=k=>prices(k,c)
@@ -114,14 +117,25 @@ function structure(x,d,c){
  }
  return {title,loss,watch,ref,source,limit}
 }
-export function riskAnalysis(x,d,data,t){
+export function riskAnalysis(x,d,data,t,st){
+ const account=st?.account
  const c=data.currency,y=x.stats[t],env=data.policy.environment,ex=d.exposures
- const m=monthlyRecord(d,data.asOf),s=structure(x,d,c),stake=prices(10000,c,0)
+ const m=monthlyRecord(d,data.asOf),s=structure(x,d,c),stake=prices(account?.amount??10000,c)
+ const net=account&&adjustedRisk(account,x,TERM[t][5])
+ const test=account&&spotScenario(account,x,7)
+ if(account){
+  if(net?.error)return taxNotice(net,x.symbol)
+  m.rows=m.rows.map(r=>{
+   const v=compareCash(account,x,r.start,r.end)
+   return v.error?null:{...r,profit:v.profit,ret:v.roi}
+  }).filter(Boolean)
+  m.n=m.rows.length;m.red=m.rows.filter(r=>r.ret<0).length;m.worst=Math.min(...m.rows.map(r=>r.ret))
+ }
  const confirmed=ex?.available&&ex.impact.every(numeric),worst=confirmed?ex.impact.indexOf(Math.min(...ex.impact)):-1
  const change=confirmed?ex.impact[worst]:0,shock=confirmed?env.shocks[worst]:null
  const shockSize=confirmed?([0,3].includes(worst)?pct(Math.abs(Math.expm1(-shock.sd/100))*100,2,false):fmt(shock.sd,3)+' 个百分点'):''
  const shockName=worst===3?'高息债基金相对美国国债基金下跌':esc(shock?.name)
- const risk=`${esc(x.risk)}${confirmed&&change<0?` 四种变化里，${shockName} ${shockSize} 的影响最大。按过去的关系估计，投入 ${stake}，一周的回报比平常少约 ${prices(-change*100,c)}。`:''}`
+ const risk=account?esc(x.risk)+(confirmed&&change<0&&!test.error?` 按目前的数量，若${shockName} ${shockSize}，一周后卖出能收回的钱比价格不变时少约 ${prices(-test.diff(change/100),c)}。`:''):`${esc(x.risk)}${confirmed&&change<0?` 四种变化里，${shockName} ${shockSize} 的影响最大。按过去的关系估计，投入 ${stake}，一周的回报比平常少约 ${prices(-change*100,c)}。`:''}`
  const fx=x.ccy!==c
  const exit=x.market==='CR'?'交易变少时，按屏幕价格卖出全部持仓可能更难。':x.fund?'大家急着卖出时，成交价可能低于每份资产的价值。':'遇到停牌，可能要等复牌才能在原市场卖出。'
  const queue=x.market==='CR'?'订单和提币状态':x.fund?'成交价与基金净值的差距、清盘公告':'券商的交易限制和交易所的停复牌公告'
@@ -129,13 +143,14 @@ export function riskAnalysis(x,d,data,t){
  <div class="between"><h3>主要风险</h3>${tag(TERM[t][3]+' · 每笔 '+stake)}</div>
  <p>${risk}</p>
  <div class="lossGrid">
- <div><small>从高点到低点</small><b>少了 ${prices(y.dd*100,c)}</b><span>${y.recover?'用了 '+(dateNum(y.recover)-dateNum(y.peak))+' 天回到高点':'距当时的高点还差 '+pct(y.gap,2,false)}</span></div>
- <div><small>跌得最重的 5% 交易日</small><b>日均少 ${prices(y.tail*100,c)}</b><span>按 ${y.n} 次收盘涨跌计算</span></div>
+ ${net?`<div><small>可取金额从高点到低点</small><b>少了 ${prices(net.peak-net.low,c)}</b><span>${net.recover?net.recover+' 回到高点':'还没回到高点'}</span></div>
+ <div><small>余额跌得最多的 5% 交易日</small><b>日均少 ${prices(Math.max(0,net.tail),c)}</b><span>按 ${net.n} 次变化计算</span></div>`:`<div><small>从高点到低点</small><b>少了 ${prices(y.dd*100,c)}</b><span>${y.recover?'用了 '+(dateNum(y.recover)-dateNum(y.peak))+' 天回到高点':'距当时的高点还差 '+pct(y.gap,2,false)}</span></div>
+ <div><small>跌得最重的 5% 交易日</small><b>日均少 ${prices(y.tail*100,c)}</b><span>按 ${y.n} 次收盘涨跌计算</span></div>`}
  <div><small>近一年亏钱的月份</small><b>${m.red} / ${m.n} 个月</b><span>${m.n&&m.worst<0?'最差一个月 '+pct(100*m.worst):m.n?'各月都没亏钱':'月度记录不足'}</span></div>
  </div>
  <div class="riskRoute"><b>${esc(s.title)}</b><p>${esc(s.loss)} <span>${esc(s.watch)}</span></p></div>
- <div class="riskRoute"><b>卖出和收款</b><p>${exit}${fx?`如果${CUR[x.ccy]}兑${CUR[c]}贬值 10%，当地价格不动，换回后仍会少 ${prices(1000,c)}。`:''} <span>留意${queue}。</span></p></div>
- ${riskEvidence(x,d,c,y,m)}
+ <div class="riskRoute"><b>卖出和收款</b><p>${exit}${fx&&account?(test.error?'汇率也会影响可取的金额。':`如果${CUR[x.ccy]}兑${CUR[c]}贬值 10%，本地价格不变，一周后卖出可取的金额约少 ${prices(-test.diff(0,.9),c)}。`):fx?`如果${CUR[x.ccy]}兑${CUR[c]}贬值 10%，当地价格不动，换回后仍会少 ${prices(1000,c)}。`:''} <span>留意${queue}。</span></p></div>
+ ${riskEvidence(x,d,c,y,m,account)}
  <details><summary>风险分的依据和未核实的部分</summary>
  <p>风险控制分越高，说明过去相对抗跌，或对市场冲击没那么敏感。下跌表现 ${fmt(y.parts[2],1)} 分，市场压力 ${fmt(y.parts[3],1)} 分。${confirmed?'用较早的数据估算，再用最近 26 周核对。市场情景一次只改变一个条件。':'市场关系不够稳定，这一项暂按 50 分。'}</p>
  <p>上面的结构和交易风险单独说明，没有把无法核实的事件换算成发生概率。${esc(s.limit)}${fx?'汇率试算只看交易货币，未拆开底层资产的对冲。':''}税费、转户和资金到账时间取决于个人账户。</p>
@@ -151,7 +166,7 @@ export function hurdle(x,d,data,t){
  const move=cash-income,target=x.price*(1+move)
  return {cash,years,used,income,move,target,payout,url:record?.url}
 }
-function forward(x,d,data,t){
+function forward(x,d,data,t,st){
  const a=hurdle(x,d,data,t),rate=data.method.rates,c=data.currency
  const scope={short:'一个月',mid:'一年',long:'三年'}[t]
  const text={股票:'利润、现金流和买入价格',债券:'派息、利率和持有成本',股票基金:'持仓估值、集中程度和费用',房地产:'派息和负债或费用',商品:'持有成本和分散风险的效果',加密资产:'市场下跌和交易冷清时的表现'}
@@ -159,6 +174,14 @@ function forward(x,d,data,t){
  const co=d.basis?.company,pe=co?.forwardPE
  const earnings=pe>0&&!x.fund&&x.symbol!=='0823.HK'&&x.group!=='reit'?`<div class="riskRoute"><b>盈利预期</b><p>按当前价格，每 100 元股票${numeric(co.ep)?'过去一年对应 '+fmt(co.ep)+' 元利润，':''}按市场预估对应 <b>${fmt(100/pe)} 元</b>。如果利润比预估低两成，就只有 ${fmt(80/pe)} 元。公司赚到的钱不一定分给股东。</p></div>
  <p class="hint">用预期市盈率 ${fmt(pe)} 倍的倒数换算。预估可能修订，和财报的计算方式也可能不同。此处只用来试算，不计入评分。${external(co.url,co.asOf+' 预估来源')}</p>`:''
+ if(st?.account){
+  const z=a&&hurdleAfter(st.account,x,a)
+  const title=`<h3>按当前价格买入</h3><p>这项分数比较${x.symbol==='0823.HK'?text['房地产']:text[x.category]}。${esc(simpleBasis(d))}${extra}</p>${earnings}`
+  if(!z||z.error)return title+(z?taxNotice(z,x.symbol):'<p>缺少同期参考利率。</p>')
+  return title+`<div class="callout"><b>${scope}后的卖出价</b>　每份卖到 <b>${prices(z.target,c)}</b>（${pct(100*z.move)}），扣掉税费后${z.interest==null?'可取回本金':'能赶上同期税后本息'}。${z.reduced!=null?'如果派息少两成，需要卖到 '+prices(z.reduced,c)+'。':''}</div>
+  <div class="metrics">${metric('现在的价格',prices(x.price,c))}${metric(z.interest==null?'本金':'税后本息',prices(z.net,c))}${metric('价格不变时可取',prices(z.zero.balance,c),pct(100*z.zero.roi))}</div>
+  <p class="hint">按实际可买数量，汇率不变。${a.used?'假设每年按过去一年的金额派息，共计 '+prices(z.income,c)+'，估算时分次收款，不再买入。':'未假设派息。'}${z.interest==null?'未填利息税率，目标设为不亏本金。':'同期利息按 '+ymdSafe(rate.last)+' 的年利率 '+pct(rate.pct,2,false)+' 折算。'}这里算出追平目标所需的价格，未来股价和派息都可能变化。${external(rate.url,'利率来源')} ${a.used?external(a.url,'派息来源'):''}</p>`
+ }
  return `<h3>按当前价格买入</h3><p>这项分数比较${x.symbol==='0823.HK'?text['房地产']:text[x.category]}。${esc(simpleBasis(d))}${extra}</p>
  ${earnings}
  ${a?`<div class="callout"><b>按${scope}估算</b>　如果${CUR[c]}的参考利率保持在 ${pct(rate.pct,2,false)}，${a.used?'每年仍按过去一年每份的金额派息，':'不计派息，'}汇率不动，${scope}后价格要到 <b>${prices(a.target,c)}</b>（${pct(100*a.move)}），才赶得上同期利息。</div>
@@ -168,24 +191,36 @@ function forward(x,d,data,t){
  <p class="hint">需要留意　${esc(x.risk)}</p>`
 }
 const ymdSafe=s=>esc(s||'最近一次')
-export function axisContent(x,d,data,t,i){
+export function axisContent(x,d,data,t,i,st){
  const y=x.stats[t],w=data.terms[t][2],parts=dimensions(y,w),a=parts[i],c=data.currency
  if(!y.rank)return `<p>${esc(y.issue||x.issue||'本期没有足够资料。')}</p>`
  const f=labels(data,x)
  let html
- if(i===1)html=riskAnalysis(x,d,data,t)
+ if(i===1)html=riskAnalysis(x,d,data,t,st)
+ else if(i===0&&st?.account){
+  const z=assetCash(st,x)
+  html=z.error?taxNotice(z,x.symbol):`<h3>从不同日期开始持有</h3><p>${TERM[t][2]}，本金 ${prices(z.amount,c)}，末次收盘卖出可取 <b>${prices(z.balance,c)}</b>。${esc(netTrials(st,x,d,t).text)}</p>
+  <div class="metrics">${metric('扣费前回报',pct(100*z.gross/z.amount),'按实际买入数量')}${metric('税费占本金',pct(100*(z.tax+z.costs)/z.amount,2,false),'含资金进出')}${metric('税后净回报',pct(z.ret),'税后第 '+z.rank+' 名',positive(z.ret))}</div>`
+ }
  else if(i===0){
   const delta=y.ret*100
   html=`<h3>从不同日期开始持有</h3><p>${TERM[t][2]}，${prices(10000,c)} 变成了 <b>${prices(10000+delta,c)}</b>。再试着每周买一次，每次持有 ${y.roll} 周。${y.trials} 次里有 ${y.wins} 次超过同期利息。${y.benchReady?`与 ${esc(x.bench)} 相比，${y.benchTrials} 次里有 ${y.beats} 次回报更高。`:''}</p>
   <div class="metrics">${metric(TERM[t][2]+'回报',pct(y.ret),'含分红再投入',positive(y.ret))}${metric('年化波动',pct(y.vol,2,false),TERM[t][3]+'的记录')}${metric('比同期利息高出',pct(y.cashLead),'按 '+y.weeklyCount+' 周计算',positive(y.cashLead))}</div>
   <p class="hint">${t==='mid'?'中期的两段涨幅评分跳过最近一个月，近一年回报则算到最近收盘。':''}每周买入的持有期互相重叠，不能当成多次独立投资。</p>`
- }else if(i===2)html=forward(x,d,data,t)
+ }else if(i===2)html=forward(x,d,data,t,st)
  else{
   const ex=d.exposures,minimum=Math.max(x.lot*x.price,x.minUSD*(data.method.fx[c]?.value||1))
+  let start=''
+  if(st?.account&&x.lot&&minimum>0){
+   const units=x.lot*Math.ceil(minimum/(x.price*x.lot)-1e-9),cost=units*x.price
+   const fee=dealing(st.account,x,'buy',cost,units,x.fx)
+   const required=(cost+fee.total+accountEntry(st.account,0))/(1-st.account.fee.depositRate/100)
+   start=`<p>连同买入、换汇和入金费用，至少准备 <b>${prices(required,c)}</b>。买入时收 ${prices(fee.total,c)}，入金时收 ${prices(accountEntry(st.account,required),c)}。</p>`
+  }
   html=`<h3>买入门槛和日常成交</h3><p>${esc(x.exchange)} 用${CUR[x.ccy]}报价。按最近收盘价，${x.lot?'最少买 '+x.lot.toLocaleString('en-US',{maximumFractionDigits:9})+' 个单位'+(x.minUSD?'，同时要达到 '+prices(x.minUSD)+' 的最低金额':'')+'，合计约 '+prices(minimum,c)+'。':'最小交易单位暂未核实。'}${a.support?'分数越高，通常成交额越大，单位成交额对应的涨跌越小。':'有效成交记录不足，暂用 50 分。'}</p>
-  <div class="metrics">${metric('一天的典型成交额',numeric(ex.dollars)?short(ex.dollars)+' 美元':'—','最近 60 个交易日的中位数')}${metric('有效交易日',ex.days+' 天','至少需要 48 天')}${metric('交易单位',x.lot?String(x.lot):'未核实',x.ccy+' 报价')}</div>
+  ${start}<div class="metrics">${metric('一天的典型成交额',numeric(ex.dollars)?short(ex.dollars)+' 美元':'—','最近 60 个交易日的中位数')}${metric('有效交易日',ex.days+' 天','至少需要 48 天')}${metric('交易单位',x.lot?String(x.lot):'未核实',x.ccy+' 报价')}</div>
   <p class="hint">临时停牌、买卖差价和券商限制仍会影响成交。${external(d.source.url,'行情来源')} ${external(d.source.lotUrl||d.source.lotURL,'交易规则')}</p>`
  }
  const formula=groups[i].map(k=>f[k]+' '+fmt(y.parts[k],1)+' × '+w[k]).join(' ＋ ')
- return `${html}<div class="axisFoot">${groups[i].length>1?'（'+formula+'）÷ '+a.weight+' ≈ ':''}${esc(a.name)} ${fmt(a.score,1)} 分　·　占综合分 ${a.weight}%　·　计入 ${fmt(a.score*a.weight/100,2)} 分${a.support<100?'　·　资料覆盖 '+pct(a.support,1,false)+'，其余按 50 分':''}</div>`
+ return `${html}<div class="axisFoot">${st?.account?'公开研究分 · 未计个人税费　':''}${groups[i].length>1?'（'+formula+'）÷ '+a.weight+' ≈ ':''}${esc(a.name)} ${fmt(a.score,1)} 分　·　占综合分 ${a.weight}%　·　计入 ${fmt(a.score*a.weight/100,2)} 分${a.support<100?'　·　资料覆盖 '+pct(a.support,1,false)+'，其余按 50 分':''}</div>`
 }

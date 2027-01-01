@@ -157,6 +157,7 @@ def serve_checks():
         subprocess.run(['node','tests/experience.mjs',base],check=True,cwd=ROOT)
         subprocess.run(['node','tests/listed.mjs',base],check=True,cwd=ROOT)
         subprocess.run(['node','tests/joint.mjs',base],check=True,cwd=ROOT)
+        subprocess.run(['node','tests/cash.mjs',base],check=True,cwd=ROOT)
     finally:srv.shutdown();srv.server_close()
 if __name__=='__main__':
     check_all();check_devices();check_missing();check_option_failure()

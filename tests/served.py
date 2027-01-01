@@ -29,6 +29,9 @@ def check(port):
     status = api('status')
     if status['snapshot']['updated'] != m['updated'] or status['busy']:
         raise SystemExit('请先用一份刚解压的项目启动 --offline，保持随附结果不变。')
+    assert status.get('settlement') is True
+    assert read('api/settlement') == gzip.decompress((ROOT/'public'/'settlement.json.gz').read_bytes())
+    assert api('settlement')['updated'] == m['updated']
     assert api('listed')['updated'] == m['listed']['updated']
     assert len(api('options')) == m['cryptoOptions']
     assert set(api('delivery')) == {'BTC', 'ETH'}

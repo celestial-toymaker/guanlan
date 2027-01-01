@@ -21,6 +21,7 @@ import exchange_calendars as calendars
 
 from chain_sources import CACHE, ROOT, US, HK, KR, US_FUNDS, fetch_us, now, write_file
 from hk_chains import SPECS, DETAIL, fetch_hk
+from source_status import report_missing
 from listed_pricing import Surface, ENGINE, T_STEPS, X_STEPS, THETA_METHOD, theta_at, GRID_POLICY
 
 STORE = ROOT / 'store'
@@ -446,6 +447,7 @@ def refresh(symbols, offline=False, force=False):
                 (len(symbols)==1 or v!='没有标准合约报价' or (OUT/f'{s}.json.gz').exists())}
     if problems:
         print('未更新',problems,flush=True)
+        report_missing(contracts=problems)
     return not problems
 
 

@@ -3,6 +3,8 @@ import os, sys, json, time, datetime as dt, random, math, argparse
 from pathlib import Path
 from zoneinfo import ZoneInfo
 import requests
+from source_status import report_missing
+from cash_events import distributions
 
 ROOT = Path(__file__).resolve().parent
 RAW = ROOT/'store'/'raw'
@@ -15,7 +17,7 @@ def save(path,content):
 
 def read(symbol, previous=None, session=None):
     now = dt.datetime.now(NY)
-    url=f'https://query1.finance.yahoo.com/v8/finance/chart/{symbol}?range=10y&interval=1d&events=div%2Csplits'
+    url=f'https://query1.finance.yahoo.com/v8/finance/chart/{symbol}?range=10y&interval=1d&events=div%2Csplits%2CcapitalGains'
     r=(session or requests).get(url,headers={'User-Agent':'Mozilla/5.0'},timeout=(6,22))
     r.raise_for_status()
     result=r.json()['chart']['result'][0]
@@ -39,6 +41,7 @@ def read(symbol, previous=None, session=None):
     return dict(symbol=symbol,currency='USD',name=meta.get('longName',meta.get('shortName',symbol)),
                 exchange=meta.get('fullExchangeName',meta['exchangeName']),source='Yahoo Finance',url=url,
                 adjustment='total',fetchedAt=now.isoformat(timespec='seconds'),rows=rows,
+                cashEvents=distributions(result,NY,rows[-1][0]),
                 actions={k:len(v) for k,v in result.get('events',{}).items()})
 def main():
     arg=argparse.ArgumentParser()
@@ -76,6 +79,7 @@ def main():
             time.sleep(random.uniform(.42,.68))
     if pending:
         print('Missing updates:',*pending)
+        report_missing(prices=pending)
         return 1
     return 0
 

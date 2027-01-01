@@ -1,6 +1,8 @@
 // All personal inputs stay in this module and the browser. No network I/O.
 import {TERM,compareParts,amountDigits,fmt,pct,day,dateNum,lookup,minus,prices,std,clamp,CUR} from './base.js'
 import {covariance,riskWeights,portfolioImpact} from './risk-model.js'
+import {stressCases,uninvested,orderPlan,netSeries} from './portfolio-net.js'
+import {sizeOrder,accountEntry} from './cash-ledger.js'
 export const CAP={stock:.1,fund:.4,crypto:.05,commodity:.15}
 // Exact clique partition. At most 8 holdings, so enumeration stays inexpensive.
 export function chartGroups(items,matrix){
@@ -52,6 +54,8 @@ export function selectAssets(data,matrix,input){
   else if(!markets.includes(x.market))why='不在可买市场内'
   else if(!y?.rank||x.issue||!(y.vol>0)||!x.pairReady||!Number.isFinite(x.price))why='缺少有效行情或两年共同记录'
   else if(!(x.lot>0))why='交易单位未核实'
+  else if(input.net&&input.netExclude?.[x.symbol])why=input.netExclude[x.symbol]
+  else if(input.net&&!sizeOrder(input.net,x,(amount-accountEntry(input.net,amount))*cap(x),x.price,x.fx,input.cost))why='扣掉费用后，最小交易单位超过单项上限'
   else if(minTrade(x,data)*(1+fee)>amount*cap(x))why='买入最小单位会超过单项上限'
   else if(x.fund&&x.fee==null)why='费用未核实'
   else if(!only&&y.lagging)why='两个区间都没跑赢利息，多数买入时间也没跑赢'
@@ -110,6 +114,7 @@ export function effects(x,currency){
  return [drop,fx,rate,other,1-(1-drop)*(1-fx)*(1-rate)*(1-other)]
 }
 function composition(items,weights,data,input,scale){
+ if(input.net)return orderPlan(items,weights,input,scale,effects)
  const {amount,currency}=input,bps=(input.cost||0)/100
  const unit=10**amountDigits(currency),money=n=>Math.round(n*unit)/unit
  let spend=0,fees=0,lines=[]
@@ -175,7 +180,12 @@ function historical(lines,details,data,profile,cash,trial){
 }
 function evaluate(positions,data,input,details){
  const {lines,fees,cash}=positions
- const series=historical(lines,details,data,input,cash,input.trial)
+ const series=historical(lines,details,data,input,cash+(input.net?fees:0),input.trial)
+ if(input.net){
+  const cases=stressCases(input,lines,shocks,series)
+  const worst=cases.reduce((a,v)=>v.loss>a.loss?v:a)
+  return {...positions,cases,worst,series}
+ }
  const cases=shocks.map(([key,title],i)=>({key,title,loss:fees+lines.reduce((a,l)=>a+l.shocks[i]*l.value,0)}))
  cases.push({key:'past',title:'过去跌得最多的一段',loss:series.loss})
  const worst=cases.reduce((a,v)=>v.loss>a.loss?v:a)
@@ -192,7 +202,7 @@ export function percentages(values){
 }
 export function makePlan(data,choice,input,details){
  const {selected,removed}=choice,{amount,limit,currency}=input
- const empty=(note,before=null)=>({note,amount,cash:amount,currency,lines:[],fees:0,invested:0,removed,selected,before})
+ const empty=(note,before=null)=>({note,amount,cash:amount,currency,lines:[],fees:0,invested:0,removed,selected,before,...uninvested(input)})
  if(!Number.isFinite(amount)||amount<=0||!Number.isFinite(limit)||limit<0||limit>amount||currency!==data.currency)throw Error('金额、币种或亏损范围不正确')
  if(limit===0)return empty('你填的可接受亏损是零，所有资金都先留作现金。')
  if(selected.length<2&&!input.kinds)return empty('按所选市场和单项上限，找不到两项可以分散持有的投资。')
@@ -224,6 +234,7 @@ export function makePlan(data,choice,input,details){
   return empty('按可接受的亏损减少投入并按交易单位向下取整后，剩下的资金不足以分散到两个方向。',before)
  }
  if(input.trial)return plan
+ if(input.net)plan.series=netSeries(input,plan.lines,plan.series)
  const extra=selected.filter(x=>!plan.lines.some(l=>l.x===x)).map(x=>({x,why:'调整金额后买不到最小交易单位'}))
  const portions=percentages([...plan.lines.map(x=>x.value),plan.cash,plan.fees])
  plan.lines.forEach((v,i)=>v.portion=portions[i])
@@ -235,7 +246,7 @@ export function adjustment(plan,profile){
  if(!plan.before)return plan.note
  const first=plan.before.worst,over=first.loss-profile.limit
  const describe=(a,positions)=>{
-  if(a.key==='past')return '再遇上过去跌得最多的那一段'
+  if(a.key==='past')return profile.net?'重现历史市值跌幅，再付往返税费':'再遇上过去跌得最多的那一段'
   if(a.key!=='joint')return a.title
   const words=['股票和房地产跌 25%','外币贬值 10%','利率上升（比如从 3% 到 4%）','商品跌 20%','加密资产跌 50%']
   const yes=[0,1,2].map(i=>positions.lines.some(l=>l.shocks[i]>0))

@@ -1,4 +1,5 @@
 import {fmt,pct,prices,signed,esc,TERM,CUR,kv,metric,external,icon,tag,btn,ymd,positive,day} from './base.js'
+import {netTrials,assetCash,trialPanel,trialText,spotScenario} from './net-view.js'
 export const table=(header,rows,cls='')=>`<div class="scroll"><table class="dataTable ${cls}"><thead><tr>${header.map(v=>'<th>'+v+'</th>').join('')}</tr></thead><tbody>${rows.map(r=>'<tr>'+r.map(v=>'<td>'+v+'</td>').join('')+'</tr>').join('')}</tbody></table></div>`
 const unit=(c,n=10000)=>fmt(n,0)+' '+CUR[c]
 const byType=x=>x.category==='股票'&&x.symbol!=='0823.HK'?'公司和股价':x.category==='债券'?'派息和利率':x.category==='股票基金'?'股价和持仓':x.category==='加密资产'?'交易和跌市':x.category==='商品'?'费用和分散风险':'派息和持有成本'
@@ -72,7 +73,8 @@ function oneEntry(v,c){
  const diff=(v[2]-v[3])*100
  return `<strong>${v[0]} 至 ${v[1]}</strong><br>同样拿出 ${unit(c)}，买入后变成 ${priceText(v[2],c)}，只收同期利息会有 ${priceText(v[3],c)}。${diff===0?'两者相同。':'买入后'+(v[5]?'多 ':'少 ')+prices(Math.abs(diff),c)+'。'}`
 }
-export function timingHTML(x,t,c,detail){
+export function timingHTML(x,t,c,detail,st){
+ if(st?.account)return trialPanel(st,x,detail,t)
  const y=x.stats[t],rows=detail.timing?.[t]
  if(!y.rank||!rows?.length)return ''
  const worst=rows.reduce((a,b)=>a[2]<b[2]?a:b),bad=rows.filter(v=>v[2]<0).length
@@ -84,12 +86,12 @@ export function timingHTML(x,t,c,detail){
  <div class="callout" id="trialRead"><b>回报最低的一次</b><br>${oneEntry(worst,c)}</div>
  <p class="hint">每格代表一次试算，点选可看当时的金额。遇到休市，用最近一次收盘价计算。相邻两次有许多天重叠，次数不能用来猜下次赚钱的机会。短期利率只用来作比较，存款实际利息可能不同。均未扣个人交易费和税款。</p></section>`
 }
-export function selectTrial(el,block,x,d,t,c){
+export function selectTrial(el,block,x,d,t,c,st){
  const i=Number(el.dataset.value)
  const out=block.querySelector('#trialRead')
  if(!out)return
  block.querySelectorAll('[data-do="readTrial"]').forEach(b=>b.setAttribute('aria-pressed',String(b===el)))
- out.innerHTML=oneEntry(d.timing[t][i],c)
+ out.innerHTML=st?.account?trialText(netTrials(st,x,d,t).items[i],x,c):oneEntry(d.timing[t][i],c)
 }
 function detailedScore(data,t,x,y,detail){
  const w=data.terms[t][2],names=labels(data,x)
@@ -115,6 +117,19 @@ export function scoreCard(ctx,x,y,d){
  const {st}=ctx,t=st.term,model=st.data
  if(!y.rank)return `<h2>本期暂停评分</h2><p>${esc(y.issue||x.issue)}</p>`
  const names=labels(model,x)
+ if(st.account){
+  const z=assetCash(st,x)
+  return `<div class="between"><h2>${TERM[t][0]}税后表现</h2>${z.rank?tag('税后第 '+z.rank+' 名','blue'):tag('待核对')}</div>
+  <div class="scoreHero ${positive(z.ret)}">${pct(z.ret)}</div>
+  <p>${esc(netTrials(st,x,d,t).text)}</p>
+  ${table(['持有计划','税后回报','税后名次','研究分'],Object.entries(TERM).map(([term,a])=>{
+   const v=assetCash(st,x,term)
+   return [`<button class="${term===t?'blue':''}" data-do="term" data-value="${term}">${a[0]} · ${a[1]}</button>`,pct(v.ret),v.rank||'—',fmt(x.stats[term].score,1)]
+  }))}
+  <h3>公开研究分 · ${fmt(y.score,1)} / 100</h3>
+  <p class="hint">研究分反映市场表现和产品特点。下方原始指标未扣个人税费，只用于复核评分。税后名次按到手回报计算。</p>
+  ${scoreBars(model,t,y,x)}${detailedScore(model,t,x,y,d)}`
+ }
  return `<div class="between"><h2>${TERM[t][0]}综合分</h2>${tag('全榜第 '+y.rank+' / '+y.count+' 名','blue')}</div>
  <div class="scoreHero">${fmt(y.score,1)}<small> / 100</small></div>
  <p>${esc(contributions(y,model.terms[t][2],names))}</p>
@@ -137,10 +152,12 @@ function influence(d,c){
  const text=['全球股市下跌','扣除通胀影响的利率上升','市场预期物价涨得更快','信用较差的公司债券走弱'][worst]
  return `四种情况里，${text}时对它最不利。按下表的变化幅度估算，持有 ${unit(c)}，一周的涨跌额比平常${env[worst]<0?'少':'多'}约 ${prices(Math.abs(env[worst])*100,c)}。这只是过去一起变动的情况。`
 }
-export function extraCards(data,x,t,d){
+export function extraCards(data,x,t,d,st){
  const y=x.stats[t],a=d.exposures,b=d.basis,env=data.policy.environment
  if(!y.rank||!a||!b)return ''
- const shows=env.shocks.map((r,i)=>[r.name,i===0||i===3?pct(Math.expm1(-r.sd/100)*100):fmt(r.sd,3)+' 个百分点',pct(a.impact[i],3),pct(r.weight,1,false)])
+ const personal=st?.account&&spotScenario(st.account,x,7)
+ const net=!!personal&&!personal.error
+ const shows=env.shocks.map((r,i)=>[r.name,i===0||i===3?pct(Math.expm1(-r.sd/100)*100):fmt(r.sd,3)+' 个百分点',net?prices(personal.diff(a.impact[i]/100),st.cur):pct(a.impact[i],3),pct(r.weight,1,false)])
  return `<div class="dual"><section class="panel padded"><div class="between"><h2>${esc(b.name)}</h2>${tag(fmt(y.parts[4],1)+' / 100','blue')}</div>
  <p>${esc(simpleBasis(d))}</p>
  ${b.rows.map(v=>kv(esc(v.label),v.value==null?'暂无资料':fmt(v.value,2)+v.unit)).join('')}
@@ -148,8 +165,8 @@ export function extraCards(data,x,t,d){
  <p>可用资料占这一项的 ${b.support}%。每项至少要有 5 个可比对象。数量少时，让结果靠近 50 分，以免几家公司就决定高低。</p>
  ${b.rows.map(v=>`<div class="explainRow"><h4>${esc(v.label)} · 占 ${v.weight}%</h4><p>${esc(v.note)}${v.valid?'和 '+esc(v.group)+' 共 '+v.n+' 项比较，'+(v.higher?'越高':'越低')+'得分越高，调整后 '+fmt(v.part,2)+' 分。':esc(v.cause)+'，按 50 分。'}</p><small>${v.date?ymd(v.date)+'　':''}${external(v.url,'资料来源')}</small></div>`).join('')}</details>
  </section><section class="panel padded"><div class="between"><h2>市场变化的影响</h2>${tag(fmt(y.parts[3],1)+' / 100','blue')}</div>
- <p>${esc(influence(d,data.currency))}</p>
- ${a.available?table(['单独发生','变动幅度','周回报变化','比重'],shows):''}
+ <p>${net&&a.available?'按最新价格买入，持有一周。下表比较单独发生一项变化时，税后可取金额与价格不变时相差多少。汇率不变，期间不派息。':st?.account&&a.available?'以下为市场价格变化，暂无税后金额。':esc(influence(d,data.currency))}</p>
+ ${a.available?table(['单独发生','变动幅度',net?'税后金额变化':'周回报变化','比重'],shows):''}
  <p class="hint">每次只改变一项。市场最近三个月越接近表中某种情况，计算时越看重它。没通过检验时按中间的 50 分算。</p>
  <details><summary>四种情况和检验结果</summary>
  <p>按 ${env.cutoff} 或更早的记录，用 ${a.n} 个共同周估计。全球股票看 VT，实际利率用美国通胀保值国债，通胀预期用同期限两种国债收益率的差。高息债走弱指 HYG 相对美国国债基金 IEI 下跌。利率和债券主要反映美国市场。</p>

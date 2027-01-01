@@ -5,6 +5,7 @@ from __future__ import annotations
 import json,os,requests,time,datetime as dt,re,math
 from pathlib import Path
 from html.parser import HTMLParser
+from source_status import report_missing
 BASE=Path(__file__).resolve().parent
 OUT=BASE/'store'/'products.json'
 class Page(HTMLParser):
@@ -41,11 +42,13 @@ def main():
     saved=json.loads(OUT.read_text()) if OUT.exists() else {}
     groups=json.loads((BASE/'symbols.json').read_text())
     symbols=groups['fund']+groups['bond']+groups['reit']
-    errors=0;fail=0;session=requests.Session()
+    fail=0;session=requests.Session()
+    today=dt.datetime.now(dt.timezone.utc).date().isoformat()
+    pending={s for s in symbols if saved.get(s,{}).get('retrieved','')[:10]!=today}
     for code in symbols:
         now=dt.datetime.now(dt.timezone.utc)
         old=saved.get(code,{})
-        if old.get('retrieved','')[:10]==now.date().isoformat():continue
+        if code not in pending:continue
         typ='stocks' if code in groups['reit'][5:] else 'etf'
         url='https://stockanalysis.com/'+typ+'/'+code.lower()+'/'
         try:
@@ -56,13 +59,14 @@ def main():
             saved[code]=v
             tmp=OUT.with_suffix('.tmp');tmp.write_text(json.dumps(saved,separators=(',',':')))
             os.replace(tmp,OUT)
+            pending.discard(code)
             print(code,v['asOf'],v['pe'],v['distribution'],flush=True)
             fail=0
         except (ValueError,requests.RequestException) as e:
-            errors+=1;fail+=1
+            fail+=1
             print(code,str(e)[:110],flush=True)
             if fail>=5 or isinstance(e,requests.HTTPError) and e.response.status_code in (403,429):break
         time.sleep(.9)
-    print('Done',len(saved),'of',len(symbols),'issues',errors)
-    if fail>=5 or errors>8:raise SystemExit(1)
+    print('Done',len(saved),'of',len(symbols),'issues',len(pending))
+    if report_missing(products=pending):raise SystemExit(1)
 if __name__=='__main__':main()
