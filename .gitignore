@@ -1,0 +1,21 @@
+# Local databases, downloads, account preferences and imported quotes
+/store/
+/public/marks/
+/runtime/
+.env
+.env.*
+.venv/
+.uv-cache/
+.npm-cache/
+node_modules/
+__pycache__/
+*.py[cod]
+*.sqlite3*
+*.log
+*.pem
+*.key
+.DS_Store
+Thumbs.db
+/*.zip
+# Regenerated reports are local to the user. The published copy is in snapshot/.
+*.csv
