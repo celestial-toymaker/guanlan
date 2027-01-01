@@ -1,0 +1,76 @@
+{
+  "format": 1,
+  "asOf": "2026-12-31",
+  "updated": "2027-01-01T08:15:10+00:00",
+  "version": "2027.01.01-v2",
+  "assets": 240,
+  "currencies": [
+    "USD",
+    "CNY",
+    "EUR",
+    "HKD",
+    "JPY",
+    "KRW"
+  ],
+  "archives": {
+    "market-USD.zip": {
+      "bytes": 7771898,
+      "sha256": "d83bfb45fa679875b27233eabcf74611d95a9f9a45d6948222901347cfa4b125"
+    },
+    "market-CNY.zip": {
+      "bytes": 8465330,
+      "sha256": "401ef4633b1048b302256c11b9fa08d8e5ff64ef1440ba76fdeb928acee7e179"
+    },
+    "market-EUR.zip": {
+      "bytes": 8269045,
+      "sha256": "e70d6d4b800d74cbce2b35e9231490502c2c2aa3bc90174a1d7105e8331e4e84"
+    },
+    "market-HKD.zip": {
+      "bytes": 8297978,
+      "sha256": "8c9d9e2eb24d059378898eba3010fa9e722888ca277b3022f5547fc5dd911abd"
+    },
+    "market-JPY.zip": {
+      "bytes": 8746792,
+      "sha256": "2448342942904a0945ed550bdb987b2e26482b469a95be6bfdfabef4b548c179"
+    },
+    "market-KRW.zip": {
+      "bytes": 8643527,
+      "sha256": "719d9a404266a20976db27eb530b7baa874191582c2ca5018e2deb5ee041f53d"
+    },
+    "support.zip": {
+      "bytes": 4085586,
+      "sha256": "d83a147e4d04ce42b892505bdf49b46cbe7bbfbd04876f0abbc5f5150b2092e2"
+    },
+    "options-01.zip": {
+      "bytes": 5989527,
+      "sha256": "b100a7174ea3098d3ab24c5c777e42b6f2167195819f43b4764e1b36f69b8c9c"
+    },
+    "options-02.zip": {
+      "bytes": 5803224,
+      "sha256": "7da7cc0f690595b048c897d3eb4324c7bfaad3737382fa19ca89b0c6a0307c71"
+    },
+    "options-03.zip": {
+      "bytes": 3959463,
+      "sha256": "1b7d5413b4e06a1d383291881b77b2d6481f81124a99ae380c88e8b43123baeb"
+    },
+    "reports.zip": {
+      "bytes": 5625119,
+      "sha256": "8fa1420edcc0fd7e148ba00d4aa39a18f77ce1cd59e654ab57ea817d74212a6a"
+    }
+  },
+  "reports": {
+    "全部评分明细.csv": 4320,
+    "期权收益试算.csv": 108,
+    "股票与ETF期权试算.csv": 57186,
+    "证券期权覆盖.csv": 230,
+    "资产说明与评估.csv": 240,
+    "逐期检验.csv": 2790
+  },
+  "listed": {
+    "updated": "2027-01-01T10:48:23+00:00",
+    "symbols": 205,
+    "contracts": 175154,
+    "models": 152600
+  },
+  "cryptoOptions": 36
+}

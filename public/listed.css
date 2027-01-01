@@ -1,0 +1,58 @@
+/* Keep prices and contract selectors together on narrow displays. */
+.listedLookup{display:grid;grid-template-columns:minmax(130px,1fr) minmax(160px,1.35fr) auto;gap:14px;align-items:center;margin:20px 0}
+.listedLookup .search,.listedLookup select{width:100%;min-width:0;max-width:none;height:40px}
+.listedLookup button{min-height:40px}
+.listedLookup select,.listedControls select,.optionSetup select{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.listedLookup #listedSearch{position:relative;min-width:0;z-index:8}
+#chainMatches{top:calc(100% + 7px);left:0;right:auto;width:min(380px,78vw);max-height:min(44vh,390px);overflow-y:auto}
+#chainMatches p{padding:10px 20px}
+.listedTop .listedControls{display:grid;grid-template-columns:auto minmax(185px,1.3fr) minmax(160px,1fr) auto;gap:16px;align-items:end;border-top:1px solid #e7ebf1;padding-top:16px;margin:14px 0 26px}
+.listedTop .listedControls>*{min-width:0;margin:0}
+.listedTop .listedTitle{margin-bottom:10px}
+.listedTop .opChoice{margin:18px 0 12px}
+.listedTop .listedMetrics{margin:14px 0}
+.listedTop .listedPick{margin:12px 0}
+.listedTop .listedTitle h2{font-size:20px;letter-spacing:-.4px}
+.listedTop .axisCell small{white-space:normal}
+.listedTop .opChoice h2{font-size:24px}
+.listedTop .opChoice strong{font-variant-numeric:tabular-nums}
+.signedContract{border-left:2px solid #2861e7;background:#f4f7fd;border-radius:0 7px 7px 0;margin:12px 0;padding:12px;font-size:13px}
+.signedContract p{font-size:13px;margin:.4em 0 0}
+.contractPreview{background:#f1f5ff;border:1px solid #d6e1fb;border-radius:10px;padding:15px 20px;margin:0 0 18px;font-variant-numeric:tabular-nums}
+.contractPreview strong{font-size:14px;color:#163d8f}
+.contractPreview p{font-size:13px;margin:5px 0 0}
+.contractPreview>div{min-width:0;flex:1 1 340px}
+.contractPreview .btn{color:#2359c9}
+.optionModes{white-space:nowrap}
+.positionOption .between h3{overflow-wrap:anywhere}
+@media(max-width:900px){
+ .listedTop .listedControls{grid-template-columns:1fr 1fr}
+ .listedTop .listedControls .seg{display:flex;width:100%;margin-top:5px}
+ .listedControls .seg button{flex:1}
+ .listedLookup{gap:10px}
+}
+@media(max-width:680px){
+ .contractPreview{display:block;padding:13px 15px}
+ .contractPreview .btn{margin-top:5px;padding-inline:0}
+ .contractPreview strong{font-size:13px}
+ .listedLookup{grid-template-columns:minmax(0,1fr) auto;margin:13px 0}
+ .listedLookup #listedSearch{grid-column:1/-1}
+ .optionModes{max-width:100%;display:flex}
+ .optionModes button{flex:1;padding-inline:12px}
+ .listedTop .listedControls{column-gap:12px;row-gap:10px;margin:10px 0 18px}
+ .listedTop .listedControls select{padding-inline:7px;font-size:12px;height:37px}
+ .listedTop .listedControls .seg button{padding-inline:6px}
+ .listedTop .listedMetrics{display:grid;grid-template-columns:1fr 1fr}
+ .listedTop .listedMetrics strong{font-size:17px}
+ .listedTop .listedTitle .btn{padding-inline:11px}
+}
+@media(max-width:420px){
+ .optionModes button{padding-inline:7px;font-size:12px}
+ .listedTop .listedControls{grid-template-columns:minmax(0,1fr) minmax(0,1.18fr);column-gap:8px}
+ .listedTop .listedControls .seg button{font-size:12px;padding-inline:4px}
+ .listedTop .listedMetrics strong{font-size:15px}
+}
+.listedStrikes{max-height:510px;overflow:auto;scrollbar-gutter:stable}
+.listedStrikes .optionsTable thead th{position:sticky;top:0;z-index:1;background:#f7f9fc}
+.listedStrikes .optionsTable td{font-variant-numeric:tabular-nums}
+#listedComparison .between{margin-bottom:8px}

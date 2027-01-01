@@ -1,0 +1,684 @@
+[
+  {
+    "request": {
+      "version": "GL-J2.2",
+      "model": "gpt-6.3-astra",
+      "term": "mid",
+      "goal": "balance",
+      "evidence": [
+        {
+          "profitablePct": 44.68,
+          "withoutBestBp": 127.95,
+          "weakerHalfBp": 128.2,
+          "stressUsedPct": 99.17,
+          "badLossBp": 323.58,
+          "mainRiskPct": 18.89,
+          "forwardScore": 50.19,
+          "evidencePct": 90.05,
+          "effectiveBets": 4.66,
+          "feeBp": 7.66,
+          "spreadPct": 5.71,
+          "optionBp": 144.14,
+          "optionZeroPct": 72.34,
+          "liquidityScore": 56.56
+        },
+        {
+          "profitablePct": 42.55,
+          "withoutBestBp": 128.77,
+          "weakerHalfBp": 127.89,
+          "stressUsedPct": 99.29,
+          "badLossBp": 327.75,
+          "mainRiskPct": 24.33,
+          "forwardScore": 52.09,
+          "evidencePct": 90.62,
+          "effectiveBets": 4.6,
+          "feeBp": 7.67,
+          "spreadPct": 5.71,
+          "optionBp": 144.14,
+          "optionZeroPct": 72.34,
+          "liquidityScore": 55.44
+        },
+        {
+          "profitablePct": 44.68,
+          "withoutBestBp": 127.91,
+          "weakerHalfBp": 127.55,
+          "stressUsedPct": 99.02,
+          "badLossBp": 325.2,
+          "mainRiskPct": 18.4,
+          "forwardScore": 51.93,
+          "evidencePct": 90.62,
+          "effectiveBets": 4.64,
+          "feeBp": 7.76,
+          "spreadPct": 5.71,
+          "optionBp": 144.14,
+          "optionZeroPct": 72.34,
+          "liquidityScore": 54.64
+        },
+        {
+          "profitablePct": 44.68,
+          "withoutBestBp": 130.25,
+          "weakerHalfBp": 128.12,
+          "stressUsedPct": 99.08,
+          "badLossBp": 332.88,
+          "mainRiskPct": 17.96,
+          "forwardScore": 51.01,
+          "evidencePct": 90.1,
+          "effectiveBets": 4.68,
+          "feeBp": 7.66,
+          "spreadPct": 5.71,
+          "optionBp": 144.14,
+          "optionZeroPct": 72.34,
+          "liquidityScore": 55.46
+        }
+      ]
+    },
+    "replies": [
+      {
+        "ok": true,
+        "version": "GL-J2.2",
+        "model": "gpt-6.3-astra",
+        "grades": [
+          [
+            3,
+            1,
+            3,
+            2
+          ],
+          [
+            3,
+            1,
+            3,
+            2
+          ],
+          [
+            3,
+            1,
+            3,
+            2
+          ],
+          [
+            3,
+            1,
+            3,
+            2
+          ]
+        ],
+        "choice": 2,
+        "factor": 2
+      },
+      {
+        "ok": true,
+        "version": "GL-J2.2",
+        "model": "gpt-6.2-astra",
+        "grades": [
+          [
+            3,
+            1,
+            2,
+            2
+          ],
+          [
+            3,
+            1,
+            2,
+            2
+          ],
+          [
+            3,
+            1,
+            2,
+            2
+          ],
+          [
+            3,
+            1,
+            2,
+            2
+          ]
+        ],
+        "choice": 1,
+        "factor": 2
+      }
+    ]
+  },
+  {
+    "request": {
+      "version": "GL-J2.2",
+      "model": "gpt-6.3-astra",
+      "term": "short",
+      "goal": "safe",
+      "evidence": [
+        {
+          "profitablePct": 17.02,
+          "withoutBestBp": 157.89,
+          "weakerHalfBp": 227.35,
+          "stressUsedPct": 28.56,
+          "badLossBp": 94.18,
+          "mainRiskPct": 26.92,
+          "forwardScore": 46.51,
+          "evidencePct": 92.56,
+          "effectiveBets": 2.47,
+          "feeBp": 8.78,
+          "spreadPct": 1.57,
+          "optionBp": 64.06,
+          "optionZeroPct": 85.11,
+          "liquidityScore": 70.61
+        },
+        {
+          "profitablePct": 17.02,
+          "withoutBestBp": 157.62,
+          "weakerHalfBp": 226.83,
+          "stressUsedPct": 27.31,
+          "badLossBp": 92.22,
+          "mainRiskPct": 27.56,
+          "forwardScore": 46.94,
+          "evidencePct": 92.55,
+          "effectiveBets": 2.46,
+          "feeBp": 8.76,
+          "spreadPct": 1.57,
+          "optionBp": 64.06,
+          "optionZeroPct": 85.11,
+          "liquidityScore": 70.83
+        },
+        {
+          "profitablePct": 17.02,
+          "withoutBestBp": 158.45,
+          "weakerHalfBp": 228.24,
+          "stressUsedPct": 28.1,
+          "badLossBp": 93.89,
+          "mainRiskPct": 27.36,
+          "forwardScore": 46.75,
+          "evidencePct": 92.89,
+          "effectiveBets": 2.48,
+          "feeBp": 8.8,
+          "spreadPct": 1.57,
+          "optionBp": 64.06,
+          "optionZeroPct": 85.11,
+          "liquidityScore": 69.81
+        },
+        {
+          "profitablePct": 17.02,
+          "withoutBestBp": 158.98,
+          "weakerHalfBp": 229.11,
+          "stressUsedPct": 30.66,
+          "badLossBp": 97.71,
+          "mainRiskPct": 33.43,
+          "forwardScore": 46.77,
+          "evidencePct": 92.97,
+          "effectiveBets": 2.53,
+          "feeBp": 8.9,
+          "spreadPct": 1.57,
+          "optionBp": 64.06,
+          "optionZeroPct": 85.11,
+          "liquidityScore": 69.35
+        }
+      ]
+    },
+    "replies": [
+      {
+        "ok": true,
+        "version": "GL-J2.2",
+        "model": "gpt-6.3-astra",
+        "grades": [
+          [
+            2,
+            4,
+            2,
+            3
+          ],
+          [
+            2,
+            4,
+            2,
+            3
+          ],
+          [
+            2,
+            4,
+            2,
+            3
+          ],
+          [
+            2,
+            4,
+            2,
+            3
+          ]
+        ],
+        "choice": 2,
+        "factor": 2
+      },
+      {
+        "ok": true,
+        "version": "GL-J2.2",
+        "model": "gpt-6.2-astra",
+        "grades": [
+          [
+            2,
+            4,
+            2,
+            3
+          ],
+          [
+            2,
+            4,
+            2,
+            3
+          ],
+          [
+            2,
+            4,
+            2,
+            3
+          ],
+          [
+            2,
+            4,
+            2,
+            3
+          ]
+        ],
+        "choice": 1,
+        "factor": 2
+      }
+    ]
+  },
+  {
+    "request": {
+      "version": "GL-J2.2",
+      "model": "gpt-6.3-astra",
+      "term": "mid",
+      "goal": "balance",
+      "evidence": [
+        {
+          "profitablePct": 70.21,
+          "withoutBestBp": 42.51,
+          "weakerHalfBp": 30.1,
+          "stressUsedPct": 94.64,
+          "badLossBp": 151.03,
+          "mainRiskPct": 28.48,
+          "forwardScore": 48.55,
+          "evidencePct": 89.94,
+          "effectiveBets": 3.55,
+          "feeBp": 0,
+          "spreadPct": 0,
+          "optionBp": 0,
+          "optionZeroPct": 0,
+          "liquidityScore": 58.33
+        },
+        {
+          "profitablePct": 70.21,
+          "withoutBestBp": 43.41,
+          "weakerHalfBp": 29.45,
+          "stressUsedPct": 93.38,
+          "badLossBp": 151.72,
+          "mainRiskPct": 25.44,
+          "forwardScore": 50.55,
+          "evidencePct": 90.55,
+          "effectiveBets": 3.48,
+          "feeBp": 0,
+          "spreadPct": 0,
+          "optionBp": 0,
+          "optionZeroPct": 0,
+          "liquidityScore": 55.97
+        },
+        {
+          "profitablePct": 74.47,
+          "withoutBestBp": 46.24,
+          "weakerHalfBp": 31.04,
+          "stressUsedPct": 94.86,
+          "badLossBp": 152.99,
+          "mainRiskPct": 23.14,
+          "forwardScore": 49.38,
+          "evidencePct": 89.93,
+          "effectiveBets": 3.53,
+          "feeBp": 0,
+          "spreadPct": 0,
+          "optionBp": 0,
+          "optionZeroPct": 0,
+          "liquidityScore": 57.48
+        }
+      ]
+    },
+    "replies": [
+      {
+        "ok": true,
+        "version": "GL-J2.2",
+        "model": "gpt-6.3-astra",
+        "grades": [
+          [
+            4,
+            2,
+            2,
+            3
+          ],
+          [
+            4,
+            2,
+            2,
+            3
+          ],
+          [
+            4,
+            2,
+            2,
+            3
+          ]
+        ],
+        "choice": 2,
+        "factor": 0
+      },
+      {
+        "ok": true,
+        "version": "GL-J2.2",
+        "model": "gpt-6.2-astra",
+        "grades": [
+          [
+            4,
+            2,
+            2,
+            3
+          ],
+          [
+            4,
+            2,
+            2,
+            3
+          ],
+          [
+            4,
+            2,
+            2,
+            3
+          ]
+        ],
+        "choice": 2,
+        "factor": 2
+      }
+    ]
+  },
+  {
+    "request": {
+      "version": "GL-J2.2",
+      "model": "gpt-6.3-astra",
+      "term": "long",
+      "goal": "balance",
+      "evidence": [
+        {
+          "profitablePct": 68.42,
+          "withoutBestBp": 264.84,
+          "weakerHalfBp": 295.19,
+          "stressUsedPct": 99.79,
+          "badLossBp": 304.2,
+          "mainRiskPct": 21.66,
+          "forwardScore": 51.41,
+          "evidencePct": 95.56,
+          "effectiveBets": 7.95,
+          "feeBp": 6.5,
+          "spreadPct": 6.17,
+          "optionBp": 192.19,
+          "optionZeroPct": 36.84,
+          "liquidityScore": 57.2
+        },
+        {
+          "profitablePct": 68.42,
+          "withoutBestBp": 265.1,
+          "weakerHalfBp": 295.54,
+          "stressUsedPct": 99.79,
+          "badLossBp": 304.67,
+          "mainRiskPct": 21.66,
+          "forwardScore": 51.45,
+          "evidencePct": 95.3,
+          "effectiveBets": 7.93,
+          "feeBp": 6.5,
+          "spreadPct": 6.17,
+          "optionBp": 192.19,
+          "optionZeroPct": 36.84,
+          "liquidityScore": 56.09
+        },
+        {
+          "profitablePct": 68.42,
+          "withoutBestBp": 268.28,
+          "weakerHalfBp": 297.56,
+          "stressUsedPct": 99.18,
+          "badLossBp": 304.61,
+          "mainRiskPct": 22.65,
+          "forwardScore": 51.3,
+          "evidencePct": 95.58,
+          "effectiveBets": 7.65,
+          "feeBp": 6.71,
+          "spreadPct": 6.17,
+          "optionBp": 192.19,
+          "optionZeroPct": 36.84,
+          "liquidityScore": 58.92
+        },
+        {
+          "profitablePct": 68.42,
+          "withoutBestBp": 268.76,
+          "weakerHalfBp": 298.22,
+          "stressUsedPct": 99.17,
+          "badLossBp": 305.59,
+          "mainRiskPct": 22.65,
+          "forwardScore": 51.39,
+          "evidencePct": 95.08,
+          "effectiveBets": 7.62,
+          "feeBp": 6.71,
+          "spreadPct": 6.17,
+          "optionBp": 192.19,
+          "optionZeroPct": 36.84,
+          "liquidityScore": 56.72
+        }
+      ]
+    },
+    "replies": [
+      {
+        "ok": true,
+        "version": "GL-J2.2",
+        "model": "gpt-6.3-astra",
+        "grades": [
+          [
+            4,
+            1,
+            3,
+            2
+          ],
+          [
+            4,
+            1,
+            3,
+            2
+          ],
+          [
+            4,
+            1,
+            3,
+            2
+          ],
+          [
+            4,
+            1,
+            3,
+            2
+          ]
+        ],
+        "choice": 2,
+        "factor": 2
+      },
+      {
+        "ok": true,
+        "version": "GL-J2.2",
+        "model": "gpt-6.2-astra",
+        "grades": [
+          [
+            4,
+            1,
+            3,
+            2
+          ],
+          [
+            4,
+            1,
+            3,
+            2
+          ],
+          [
+            4,
+            1,
+            3,
+            2
+          ],
+          [
+            4,
+            1,
+            3,
+            2
+          ]
+        ],
+        "choice": 1,
+        "factor": 2
+      }
+    ]
+  },
+  {
+    "request": {
+      "version": "GL-J2.2",
+      "model": "gpt-6.3-astra",
+      "term": "mid",
+      "goal": "growth",
+      "evidence": [
+        {
+          "profitablePct": 53.19,
+          "withoutBestBp": 145.1,
+          "weakerHalfBp": 173.2,
+          "stressUsedPct": 73.84,
+          "badLossBp": 608.87,
+          "mainRiskPct": 17.48,
+          "forwardScore": 54.72,
+          "evidencePct": 92.69,
+          "effectiveBets": 7.73,
+          "feeBp": 9.67,
+          "spreadPct": 4.48,
+          "optionBp": 163.02,
+          "optionZeroPct": 48.94,
+          "liquidityScore": 60.95
+        },
+        {
+          "profitablePct": 53.19,
+          "withoutBestBp": 145.22,
+          "weakerHalfBp": 173.37,
+          "stressUsedPct": 73.82,
+          "badLossBp": 611.77,
+          "mainRiskPct": 17.41,
+          "forwardScore": 54.58,
+          "evidencePct": 92.69,
+          "effectiveBets": 7.73,
+          "feeBp": 9.67,
+          "spreadPct": 4.48,
+          "optionBp": 163.02,
+          "optionZeroPct": 48.94,
+          "liquidityScore": 61.53
+        },
+        {
+          "profitablePct": 53.19,
+          "withoutBestBp": 144.51,
+          "weakerHalfBp": 173.2,
+          "stressUsedPct": 71.72,
+          "badLossBp": 594.19,
+          "mainRiskPct": 18,
+          "forwardScore": 54.46,
+          "evidencePct": 92.35,
+          "effectiveBets": 7.51,
+          "feeBp": 9.68,
+          "spreadPct": 4.48,
+          "optionBp": 163.02,
+          "optionZeroPct": 48.94,
+          "liquidityScore": 60.01
+        },
+        {
+          "profitablePct": 53.19,
+          "withoutBestBp": 144.73,
+          "weakerHalfBp": 173.55,
+          "stressUsedPct": 71.68,
+          "badLossBp": 599.99,
+          "mainRiskPct": 17.93,
+          "forwardScore": 54.17,
+          "evidencePct": 92.35,
+          "effectiveBets": 7.51,
+          "feeBp": 9.67,
+          "spreadPct": 4.48,
+          "optionBp": 163.02,
+          "optionZeroPct": 48.94,
+          "liquidityScore": 61.17
+        }
+      ]
+    },
+    "replies": [
+      {
+        "ok": true,
+        "version": "GL-J2.2",
+        "model": "gpt-6.3-astra",
+        "grades": [
+          [
+            3,
+            2,
+            3,
+            3
+          ],
+          [
+            3,
+            2,
+            3,
+            3
+          ],
+          [
+            3,
+            2,
+            3,
+            3
+          ],
+          [
+            3,
+            2,
+            3,
+            3
+          ]
+        ],
+        "choice": 2,
+        "factor": 1
+      },
+      {
+        "ok": true,
+        "version": "GL-J2.2",
+        "model": "gpt-6.2-astra",
+        "grades": [
+          [
+            3,
+            2,
+            3,
+            3
+          ],
+          [
+            3,
+            2,
+            3,
+            3
+          ],
+          [
+            3,
+            2,
+            3,
+            3
+          ],
+          [
+            3,
+            2,
+            3,
+            3
+          ]
+        ],
+        "choice": 1,
+        "factor": 1
+      }
+    ]
+  }
+]

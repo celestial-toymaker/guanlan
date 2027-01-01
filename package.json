@@ -1,0 +1,15 @@
+{
+  "name": "vista-local",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "./run.sh",
+    "test": "./check.sh",
+    "assets": "node install-assets.mjs"
+  },
+  "devDependencies": {
+    "@fontsource-variable/inter": "^6.0.2",
+    "lucide-static": "^1.98.0"
+  }
+}
