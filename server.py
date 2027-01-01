@@ -8,7 +8,7 @@ from pathlib import Path
 from contextlib import closing
 from snapshot import install as install_results
 from urllib.parse import urlsplit, unquote
-from concurrent.futures import ThreadPoolExecutor,as_completed
+from concurrent.futures import ThreadPoolExecutor
 import gpt_investor
 from build import get,init,encode,unpack,run,log,logs,history,history_at,open_db
 from market import ROOT,STORE,CURRENCIES,load
@@ -44,14 +44,22 @@ def job(file,*args):
         return '完成' if p.returncode==0 else '部分来源未更新'
     except (OSError,subprocess.SubprocessError):
         return '连接超时，保留缓存'
+def download_sources():
+    # Valuation uses the same symbol's latest local exchange close. On a fresh
+    # checkout the prices do not exist until asia_data.py finishes writing them.
+    def collect(file):
+        state['jobs'][file]=job(file)
+        if file=='asia_data.py':
+            state['jobs']['asia_facts.py']=job('asia_facts.py')
+    state['jobs']['asia_facts.py']='等待港韩收盘价'
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        list(pool.map(collect,[item for item in JOBS if item!='asia_facts.py']))
+
 def refresh(network=True):
     state.update(started=now().isoformat(timespec='seconds'),jobs={},phase='下载公开行情' if network else '核对数据',result=None)
     try:
         if network:
-            with ThreadPoolExecutor(max_workers=4) as pool:
-                jobs={pool.submit(job,item):item for item in JOBS}
-                for future in as_completed(jobs):
-                    state['jobs'][jobs[future]]=future.result()
+            download_sources()
             if all(v!='完成' for v in state['jobs'].values()):raise ValueError('暂时无法连接数据源')
         state['phase']='计算排名，核对价格和交易日'
         status=run(settings['device'])

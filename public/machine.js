@@ -60,12 +60,9 @@ export function historicalDistribution(host,series){
  historyPlot($('[data-k="history"]',host),r)
 }
 
-function movement(c,edits,key,q,defaultText){
+export function movement(c,old,key,q,defaultText){
  if(key==='b')return '板长是 A 的四分之一，钉子密度是四倍。两次估价相同，B 此刻降价的速度是 A 的四倍。'
- if(!Object.hasOwn(edits,key)||q[key]===c[key])return defaultText
- // Change only the selected input for this comparison. The other sliders
- // may already differ from the starting conditions.
- const old=boardTrial(c,{...edits,[key]:c[key]})
+ if(!Object.hasOwn(old,key)||q[key]===old[key])return defaultText
  const up=q[key]>old[key]
  const daily=x=>signed(x,Math.abs(x)<.0001?8:5)
  if(key==='sigma'){
@@ -73,7 +70,10 @@ function movement(c,edits,key,q,defaultText){
   const phrase=ratio>=2?'变为原来的 '+fmt(ratio,2)+' 倍':(up?'增加':'减少')+' '+pct(change,change<.1?3:2,false)
   return '板长不变。波动率从 '+pct(old.sigma*100,2,false)+' 调到 '+pct(q.sigma*100,2,false)+'，每天平均碰撞次数'+phrase+'，球堆变'+(up?'宽':'窄')+'。'
  }
- if(key==='D')return '钉板变'+(up?'长':'短')+'，每天碰撞的次数不变。只看持有到期的估价，每天的变化从 '+daily(old.theta)+' 变成 '+daily(q.theta)+' '+unitsFor(c)+'。'
+ if(key==='D'){
+  const days=x=>fmt(x,Number.isInteger(x)?0:2)+' 天'
+  return '剩余时间从 '+days(old.D)+' 调到 '+days(q.D)+'，钉板变'+(up?'长':'短')+'。每天平均碰撞次数不变。按到期行权算，估价每天的变化从 '+daily(old.theta)+' 变成 '+daily(q.theta)+' '+unitsFor(c)+'。'
+ }
  if(key==='S')return '入口向'+(up?'右':'左')+'移。标的涨 1 '+unitsFor(c)+'，到期行权的估价原先约变 '+daily(old.delta)+'，现在约变 '+daily(q.delta)+' '+unitsFor(c)+'。'
  const name={K:'行权价',r:'利率',dividend:'派息率'}[key],left=q.b<old.b
  return name+(up?'升高':'降低')+'，隔板向'+(left?'左':'右')+'移，落点不变。'+(key==='dividend'?'派息率也会改变底部刻度。':'到期能收到钱的那一侧变'+(left===(q.side==='call')?'宽':'窄')+'。')
@@ -142,7 +142,9 @@ function lab(host,c,history,plan,api){
  ${history?.html||''}`
  const el=Object.fromEntries([...host.querySelectorAll('[data-k]')].map(node=>[node.dataset.k,node]))
  const board=drawMachine(el,start,c,specs.find(s=>s.key==='D').high)
- let edits={},timer,version=0
+ // Compare each gesture with the board at its start, including after preset B.
+ // A long drag may send many previews before the next committed value.
+ let edits={},timer,version=0,committed=start,shownTrial=start
  if(el.history&&history?.r?.length)historyPlot(el.history,history.r)
  const message=()=>put?'隔板左边的球越多，标的上涨时期权跌得越多。':'隔板右边的球越多，标的上涨时期权跟着涨得越多。'
  function display(key='',preview=false){
@@ -163,7 +165,9 @@ function lab(host,c,history,plan,api){
   el.density.textContent=fmt(q.density,q.density<.01?5:3)+' 次'
   el.european.textContent=amount(c,q.C,c.ccy==='KRW'?2:4)
   el.delta.textContent='Δ  '+fmt(q.delta,5)
-  el.explain.textContent=movement(c,edits,key,q,message())
+  shownTrial=q
+  el.explain.textContent=movement(c,committed,key,q,message())
+  if(!preview)committed=q
   board.update(q,preview)
   clearTimeout(timer)
   const id=++version
@@ -188,7 +192,7 @@ function lab(host,c,history,plan,api){
   const key=slider.dataset.slider
   edits=changeSlider(c,edits,key,+slider.value)
   display(key,true)
- },()=>{if(el.board.isConnected)board.replay()})
+ },()=>{committed=shownTrial;if(el.board.isConnected)board.replay()})
  for(const b of host.querySelectorAll('[data-case]'))b.onclick=()=>{
   cancelDrop()
   edits=b.dataset.case==='b'?{D:25,sigma:.4}:{}
