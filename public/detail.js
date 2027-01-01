@@ -4,7 +4,7 @@ import {historicalDistribution} from './machine.js'
 import {spotRisk} from './sensitivity.js'
 import {scoreCard,timingHTML,selectTrial,extraCards,exportColumns,exportValues} from './rating.js'
 import {fourScores,dimensions,axisContent} from './asset-view.js'
-import {assetCash,netStatement,netDrawdown,netCurve,netAssetChart,taxNotice,netExport,netColumns} from './net-view.js'
+import {assetCash,netStatement,netDrawdown,netCurve,netAssetChart,taxNotice,netExport,netColumns,embeddedCost,cashFlowCSV} from './net-view.js'
 let activeAxis=1,assetKey=''
 let chart='value',range=12,record=null,last=''
 const table=(head,rows)=>`<div class="scroll"><table class="dataTable"><thead><tr>${head.map(x=>'<th>'+x+'</th>').join('')}</tr></thead><tbody>${rows.map(row=>'<tr>'+row.map(x=>'<td>'+x+'</td>').join('')+'</tr>').join('')}</tbody></table></div>`
@@ -46,7 +46,7 @@ function drawdownText(y,cur){
 function fundSection(f,x,ctx){
  const similar=ctx.st.data.assets.filter(v=>v.fund&&v.symbol!==x.symbol&&v.family===x.family)
  const hidden=f.scope==='top25'
- const expense=Number.isFinite(x.fee)?`费率为每年 ${fmt(x.fee,4).replace(/0+$/,'').replace(/\.$/,'')}%。如果一年中平均持有 1 万元，按此估算约 ${fmt(100*x.fee)} 元。基金已从净值中扣除费用。`:'费用资料暂缺。'
+ const expense=ctx.st.account?embeddedCost(ctx.st.account,x):Number.isFinite(x.fee)?`费率为每年 ${fmt(x.fee,4).replace(/0+$/,'').replace(/\.$/,'')}%。如果一年中平均持有 1 万元，按此估算约 ${fmt(100*x.fee)} 元。基金已从净值中扣除费用。`:'费用资料暂缺。'
  return `<h2>费用与实际持仓</h2><p>${expense}</p>
  ${kv('费用资料',external(f.feeUrl,f.feeSource||'公开资料'))}${kv(f.feeAsOf?'费率日期':'最近核对',ymd(f.feeAsOf||f.feeFetchedAt))}
  ${x.duration?kv('利率上升 1 个百分点的估计影响',pct(-x.duration)+' · 假设其他条件相同'):''}
@@ -81,7 +81,7 @@ function sourceDetail(x,d,ctx){
  ${kv('比较对象',esc(record.bName)+' · '+esc(x.bench))}
  ${bench?.fee!=null?kv('对照产品年费率',pct(bench.fee,3,false)):''}
  <div class="links">${external(s.url,x.feed+' · 行情')}${external(s.secondaryUrl,'补充行情')}${external(s.lotUrl||s.lotURL,'交易单位')}${external(st.data.method.rates.url,'现金基准')}</div>
- <p class="hint">${esc(s.note||'使用实际收盘记录，收益按经拆股和分红调整的价格计算。')}${x.market==='CR'?'全天交易。最小金额和数量以报价交易场所最新规则为准。':''}</p>
+ <p class="hint">${esc(st.account?'统一研究分使用含分红的价格。税后到手金额用拆股调整后的收盘计算，现金分配另计。'+(s.note||''):s.note||'使用实际收盘记录，收益按经拆股和分红调整的价格计算。')}${x.market==='CR'?'全天交易。最小金额和数量以报价交易场所最新规则为准。':''}</p>
  <div class="flex blockHead">${btn('pricesCSV','导出历史记录','file-down')}${bench?cmpBtn(bench,true):''}</div>${bench?`<p class="hint">可将对照产品 ${bench.symbol} 加入对比。</p>`:''}`
 }
 export async function openPage(ctx){
@@ -123,6 +123,11 @@ export async function action(a,b,ctx){
  }
  if(a==='range'){range=+b.dataset.value;draw()}
  if(a==='chart'){chart=b.dataset.value;draw()}
+ if(a==='cashCSV'&&st.account){
+  const z=assetCash(st,x)
+  if(!z?.rank)return toast(z?.error||'暂无可导出的流水')
+  return csvFile(x.symbol+'-资金流水-'+st.cur+'-'+z.from+'-'+z.to,cashFlowCSV(z))
+ }
  if(a==='pricesCSV'&&st.account){
   const z=netCurve(st.account,x,range)
   if(z?.error)return toast(z.error)

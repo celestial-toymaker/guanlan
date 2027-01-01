@@ -585,6 +585,13 @@ button.axisCell:hover,.axisCell[aria-pressed=true]{background:#f1f6ff;border-col
  .payoff text{font-size:18px}.contractJump{flex-wrap:wrap}
  .optionsTable td,.optionsTable th{padding:8px 6px}
 }
+@media(max-width:450px){
+ .detailHead>.flex:last-child{width:100%;max-width:100%;gap:6px;flex-wrap:wrap}
+ .detailHead>.flex:last-child .btn{flex:1 1 auto;padding-inline:8px;gap:4px;font-size:12px}
+}
+@media(max-width:355px){
+ .detailHead>.flex:last-child .btn .ic{display:none}
+}
 @media(max-width:385px){.optionFilters>div:last-child{grid-column:1/-1}.axisCell small{font-size:10px}}
 
 .preview .fourScores{grid-template-columns:1fr 1fr;margin:11px 0 15px;gap:6px}

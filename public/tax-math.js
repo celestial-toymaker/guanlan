@@ -101,7 +101,7 @@ export function assessTax(t,legs){
    const held=Math.min(leg.end,v.day+60)-Math.max(leg.start,v.day-61)
    const rate=a.qualified!=null&&held>60?a.qualified:a.income
    b.divs.push({amount:v.gross*v.home*(1-a.exempt),foreign:v.withheld*v.home,rate,mode:a.divCredit,
-    home:v.home,domestic:a.via||r==='韩国'&&leg.x.market==='KR'})
+    home:v.home,domestic:!a.divOverride&&(a.via||r==='韩国'&&leg.x.market==='KR')})
   }
  }
  const already=new Set()

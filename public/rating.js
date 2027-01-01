@@ -1,5 +1,5 @@
 import {fmt,pct,prices,signed,esc,TERM,CUR,kv,metric,external,icon,tag,btn,ymd,positive,day} from './base.js'
-import {netTrials,assetCash,trialPanel,trialText,spotScenario} from './net-view.js'
+import {netTrials,assetCash,trialPanel,trialText,spotScenario,embeddedCost} from './net-view.js'
 export const table=(header,rows,cls='')=>`<div class="scroll"><table class="dataTable ${cls}"><thead><tr>${header.map(v=>'<th>'+v+'</th>').join('')}</tr></thead><tbody>${rows.map(r=>'<tr>'+r.map(v=>'<td>'+v+'</td>').join('')+'</tr>').join('')}</tbody></table></div>`
 const unit=(c,n=10000)=>fmt(n,0)+' '+CUR[c]
 const byType=x=>x.category==='股票'&&x.symbol!=='0823.HK'?'公司和股价':x.category==='债券'?'派息和利率':x.category==='股票基金'?'股价和持仓':x.category==='加密资产'?'交易和跌市':x.category==='商品'?'费用和分散风险':'派息和持有成本'
@@ -49,7 +49,7 @@ export function rankSpan(y){
 function priceText(n,c){
  return prices(10000+n*100,c)
 }
-export function simpleBasis(d){
+export function simpleBasis(d,account=null,x=null){
  const a=d.basis
  if(!a)return ''
  const ok=a.rows.filter(r=>r.valid)
@@ -61,10 +61,12 @@ export function simpleBasis(d){
   const a='按现在的股价，每 100 元股票对应公司过去一年'+(ep.value>=0?'赚的 ':'亏的 ')+amt(ep.value)+'。'
   return a+(cash?'扣掉买设备、建厂等支出后，每 100 元股票对应的现金'+(cash.value>=0?'还剩 ':'缺口是 ')+amt(cash.value)+'。':'公司赚的钱未必全分给股东。')
  }
- if(p)return '按这只基金持有的股票来算，公司过去一年每赚 1 元，对应的股价约为 '+amt(p.value)+'。'+(fees?'平均持有 1 万元，一年费用约 '+amt(fees.value*100)+'。':'')
+ const cost=fees?(account&&x?embeddedCost(account,x):'平均持有 1 万元，一年费用约 '+amt(fees.value*100)+'。'):''
+ if(p)return '按这只基金持有的股票来算，公司过去一年每赚 1 元，对应的股价约为 '+amt(p.value)+'。'+cost
+ if(paid&&account)return '过去一年每份派息合计相当于现价的 '+pct(paid.value,2,false)+'。实际到手的分红和税费在上方逐笔列出。'+cost
  if(paid)return '按现价每 100 元折算，过去一年派了约 '+amt(paid.value)+'。'+(dur?'假如利率从 3% 升到 4%，这 100 元估计会少 '+amt(dur.value)+'。':'今后派多少还会变。')
  if(crypto)return '过去三年，比特币下跌的那些周里，这项投资平均每周'+(crypto.value<0?'跌 ':'涨 ')+pct(Math.abs(crypto.value),2,false)+'。'
- if(fees)return '平均持有 1 万元，一年费用约 '+amt(fees.value*100)+'。'
+ if(fees)return cost
  const v=ok[0]
  return v.label+'为 '+fmt(v.value,2)+v.unit+'。'
 }
@@ -159,7 +161,7 @@ export function extraCards(data,x,t,d,st){
  const net=!!personal&&!personal.error
  const shows=env.shocks.map((r,i)=>[r.name,i===0||i===3?pct(Math.expm1(-r.sd/100)*100):fmt(r.sd,3)+' 个百分点',net?prices(personal.diff(a.impact[i]/100),st.cur):pct(a.impact[i],3),pct(r.weight,1,false)])
  return `<div class="dual"><section class="panel padded"><div class="between"><h2>${esc(b.name)}</h2>${tag(fmt(y.parts[4],1)+' / 100','blue')}</div>
- <p>${esc(simpleBasis(d))}</p>
+ <p>${esc(simpleBasis(d,st?.account,x))}</p>
  ${b.rows.map(v=>kv(esc(v.label),v.value==null?'暂无资料':fmt(v.value,2)+v.unit)).join('')}
  <details><summary>同类比较、资料日期和来源</summary>
  <p>可用资料占这一项的 ${b.support}%。每项至少要有 5 个可比对象。数量少时，让结果靠近 50 分，以免几家公司就决定高低。</p>

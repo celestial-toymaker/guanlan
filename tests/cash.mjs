@@ -2,8 +2,11 @@
 import assert from 'node:assert/strict'
 import {preset,taxProfile,validateProfile,regions,sources,marketSources} from '../public/tax-rules.js'
 import {treatment,yearOf,exceedsYear} from '../public/tax-math.js'
-import {netRanks,netExport,netColumns,netCurve,netStatement,adjustedRisk} from '../public/net-view.js'
-import {cashContext,compareCash,toDay,fixing,settleAccount,scenarioSpot,optionAccount,optionPosition,optionLeg,optionSettlement,sizeOrder,dealing,tradingLevy} from '../public/cash-ledger.js'
+import {axisContent} from '../public/asset-view.js'
+import {extraCards} from '../public/rating.js'
+import {prices} from '../public/base.js'
+import {cashFlows,cashFlowCSV,spotScenario,embeddedCost,netRanks,netExport,netColumns,netCurve,netStatement,adjustedRisk} from '../public/net-view.js'
+import {hurdleAfter,billingMonths,cashContext,compareCash,toDay,fixing,settleAccount,scenarioSpot,optionAccount,optionPosition,optionLeg,optionSettlement,sizeOrder,dealing,tradingLevy} from '../public/cash-ledger.js'
 import {netStudy} from '../public/net-study.js'
 import {identityDefaults,defaultKinds} from '../public/investor.js'
 import {jointSearch,resolveSearch,prepareAllocation,judgeRequest,expandMarket} from '../public/joint.js'
@@ -31,7 +34,19 @@ function check(z){
  close(z.roi,z.profit/z.amount)
  assert(z.idle>=-1e-6&&z.costs>=0&&z.tax>=0)
  assert.equal(netExport(z).length,netColumns().length)
+ const all=cashFlows(z)
+ close(sum(all.map(line=>line.cost)),z.costs,1e-5)
+ close(sum(all.map(line=>line.tax)),z.tax,1e-5)
+ close(all.at(-1).balance,z.balance,1e-5)
+ close(sum(all.map(line=>line.amount)),z.amount+z.gross,1e-5)
+ for(const row of all)if(row.unit)close(row.fx*row.native,row.amount,1e-5)
 }
+for(const [start,end,n] of [
+ ['2024-01-31','2024-02-29',1],['2024-01-31','2024-03-01',2],
+ ['2024-01-31','2024-03-31',2],['2024-01-31','2024-04-01',3],
+ ['2024-01-01','2025-01-01',12],['2025-01-01','2025-02-01',1],
+ ['2024-02-29','2025-02-28',12],['2026-01-01','2026-01-01',0]
+])assert.equal(billingMonths(toDay(start),toDay(end)-toDay(start)),n)
 const [tape,usd,stat]=await Promise.all([get('settlement'),get('USD'),get('status')])
 assert(stat.settlement&&tape.format===1&&tape.updated===usd.updated&&tape.asOf===usd.asOf)
 assert.equal(tape.symbols.length,240)
@@ -63,6 +78,7 @@ const pay=(a,x,v,move,days=3,start=a.day,per=0,ex=1)=>scenarioSpot(a,x,{quantity
  check(z)
  const buy=2.25+.4+1.6+.08+.265,sell=4.25+.5+2+.08+.475
  close(l.entry.total,buy);close(l.exit.total,sell)
+ close(z.fees.broker,6);close(z.fees.platform,1.4)
  close(z.fees.interest,8)
  close(z.fees.custody,18+8*.365+12+3.65)
  close(z.fees.collection,.81)
@@ -139,6 +155,10 @@ const pay=(a,x,v,move,days=3,start=a.day,per=0,ex=1)=>scenarioSpot(a,x,{quantity
   close(settleAccount(c,[pay(c,x,300,0,days,start,100,30)]).tax,expected)
  }
  assert(treatment(c.t,{...x,symbol:'GLD'}).problem)
+ // A broker's local top-up is already net of tax credited at source.
+ const cn=cashContext({...preset('中国内地'),fees:plain.fees,hkRoute:'connect',overrides:{T:{div:4}}},tape)
+ const hk=settleAccount(cn,[pay(cn,{...x,market:'HK'},300,0,15,start,100)])
+ close(hk.taxes.withheld,20);close(hk.taxes.dividend,4)
  const kr=cashContext({...preset('韩国'),krIncome:20000000},tape)
  assert(settleAccount(kr,[pay(kr,x,500,.2,10,start,100)]).error)
 }
@@ -197,6 +217,12 @@ for(const c of ['USD','CNY','HKD','JPY','KRW','EUR']){
    check(row);ranks++
   }
  }
+ const report=netRanks(s,'mid').by.SCHD
+ const [fields,...events]=cashFlowCSV(report)
+ assert(events.every(row=>row.length===fields.length&&row.every(v=>typeof v==='string'||Number.isFinite(v))))
+ assert(events.length>4)
+ close(events.at(-1)[11],report.balance,1e-5)
+ assert(netStatement(report,'SCHD').includes('导出资金流水'))
  const raw=by.SCHD.stats.mid
  const path=netCurve(a,by.SCHD,12,a.day,Infinity,toDay(raw.start))
  close(path.values.at(-1),netRanks(s,'mid').by.SCHD.balance)
@@ -230,6 +256,7 @@ console.log('Validated',ranks,'net rankings,',periods,'dated comparison windows,
  const z=optionSettlement(p,expiryResult(q,110))
  check(z)
  close(z.legs[0].exit.total,2.1+11)
+ assert(!netStatement(z,q.asset).includes('含分红预扣'))
  close(z.profit,(1000-13.1-200.85)*.85)
  close(optionSettlement(p,expiryResult(q,100)).roi,-1)
  close(optionSettlement(p,expiryResult(q,100.01)).roi,-1)
@@ -256,6 +283,47 @@ Object.assign(sample.fees,{deposit:8,withdraw:12,buyFX:.1,sellFX:.15,monthly:1,a
 Object.assign(sample.fees.orders.US,{buy:.02,sell:.03,fixed:1})
 Object.assign(sample.fees.orders.USO,{per:.65})
 const net=cashContext(sample,tape)
+{
+ // Compare the numerical shocks and the actual investor-facing risk text.
+ const by=Object.fromEntries(usd.assets.map(x=>[x.symbol,x]))
+ const s={by,term:'mid',cur:'USD',data:usd,account:net}
+ // Applying a minimum per receipt to one averaged annual payment would
+ // overstate the result. Use actual events and their original currencies.
+ const invoice=structuredClone(sample)
+ invoice.fees.fxFixed=3
+ invoice.fees.orders.US.incomeMin=1
+ invoice.fees.orders.US.income=1
+ const ac=cashContext(invoice,tape)
+ for(const symbol of ['SCHD','9988.HK','AAPL','TLT']){
+  const x=by[symbol],d=tape.assets[symbol]
+  const z=hurdleAfter(ac,x,{years:1,cash:.04})
+  assert(!z.error,z.error)
+  const events=d.events.filter(e=>e[0]>ac.day-365&&e[0]<=ac.day)
+  assert.equal(z.payments,events.length)
+  assert(z.payments>0)
+  close(z.income,sum(events.map(e=>e[1]*z.quantity)))
+  close(z.zero.fees.fx,symbol==='9988.HK'?6+z.zero.legs[0].entry.execution*.001+z.zero.invested*.001+(z.zero.invested-z.zero.legs[0].exit.execution)*.0015:0)
+  if(symbol==='SCHD')close(z.zero.fees.collection,sum(events.map(e=>Math.max(1,e[1]*z.quantity*.01))))
+  close(z.net,ac.amount*(1+.04*(1-invoice.interest/100)),1e-5)
+  close(hurdleAfter(ac,x,{years:3,cash:0}).payments,3*z.payments)
+  close(hurdleAfter(ac,x,{years:1/12,cash:0}).income,0)
+ }
+ const blocks=await Promise.all(['SCHD','TLT'].map(symbol=>get('USD/'+symbol)))
+ for(const [i,symbol] of ['SCHD','TLT'].entries()){
+  const d=blocks[i],x=by[symbol]
+  const risk=axisContent(x,d,usd,'mid',1,s)
+  const other=axisContent(x,d,usd,'mid',2,s)+extraCards(usd,x,'mid',d,s)
+  assert(!/(?<![.,0-9])1 万|NaN|undefined|Infinity/.test(risk+other),symbol)
+  const position=spotScenario(net,x,7)
+  const shock=i?x.duration:d.basis.rows.find(r=>r.label==='十大持仓占比').value*.2
+  assert(shock>0)
+  const difference=position.base.balance-position.run(-shock/100).balance
+  assert(risk.includes(prices(difference,'USD')),symbol+' risk amount '+difference)
+  const text=embeddedCost(net,x)
+  assert(text.includes(prices(position.pos.value*x.fee/100,'USD')))
+  assert((risk+other).includes(text),symbol+' expense ratio')
+ }
+}
 const now=Math.max(...quotes.map(q=>Date.parse(q.fetched)))+1000
 const cryptoNow=Math.max(...coins.map(q=>q.timestamp))+1000
 const coinBook=coins.filter(validBook)

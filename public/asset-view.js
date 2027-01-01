@@ -2,7 +2,7 @@ import {fmt,esc,pct,prices,short,CUR,TERM,metric,tag,external,dateNum,minus,look
 import {simpleBasis,table,labels} from './rating.js'
 
 import {compareCash,hurdleAfter,dealing,accountEntry} from './cash-ledger.js'
-import {assetCash,adjustedRisk,taxNotice,netTrials,spotScenario} from './net-view.js'
+import {assetCash,adjustedRisk,taxNotice,netTrials,spotScenario,embeddedCost} from './net-view.js'
 
 const groups=[[0,1],[2,3],[4],[5]]
 const names=['过去表现','风险控制','未来投资价值','交易便利性']
@@ -60,7 +60,7 @@ function riskEvidence(x,d,c,y,m,account){
  if(nonBank&&co.cover>0)observed.push(`按最近的利息保障倍数，每支付 1 元利息，对应 ${fmt(co.cover)} 元息税前利润。若这项利润少两成，就剩 ${fmt(.8*co.cover)} 元。`)
  if(fund){
   if(fund.asOf&&fund.holdings?.length&&numeric(fund.coverage))observed.push(`持仓记录截至 ${esc(fund.asOf)}，能看到的持仓占 ${pct(fund.coverage,1,false)}。${fund.scope==='top25'?'公开摘要只列前 25 项，可能漏掉与其他基金重复的投资。':''}`)
-  if(numeric(x.fee)&&!['CORN','WEAT'].includes(x.symbol))observed.push(`平均持有 ${prices(10000,c,0)} 一年，按年费率 ${pct(x.fee,3,false)} 约付 ${prices(100*x.fee,c)}。历史净值已经扣过这项费用。`)
+  if(numeric(x.fee)&&!['CORN','WEAT'].includes(x.symbol))observed.push(account?embeddedCost(account,x):`平均持有 ${prices(10000,c,0)} 一年，按年费率 ${pct(x.fee,3,false)} 约付 ${prices(100*x.fee,c)}。历史净值已经扣过这项费用。`)
  }
  if(x.market==='CR'&&numeric(x.weekend))observed.push(`最近 90 天，周末一天的典型成交额是工作日的 ${fmt(x.weekend)} 倍，只反映这一家交易平台。`)
  const peak=d.dates.indexOf(dateNum(y.peak)),trough=d.dates.indexOf(dateNum(y.trough))
@@ -75,8 +75,14 @@ function riskEvidence(x,d,c,y,m,account){
  <p>每一行都假设在起点投入 ${prices(account?.amount??10000,c)}，只算到下一次观察日。${account?'每月各算一次买卖、入金和出金，资料不全或买不起的月份跳过。':''}亏损次数只反映这一年。按榜单日期逐月往前取同一天，休市最多回看 7 天，缺少收盘记录的月份跳过。</p>
  ${rows.length?table(['起点','终点',account?'税后回报':'含分红回报','这段时间的盈亏'],rows):'<p>没有完整的月度记录。</p>'}</details>`
 }
-function structure(x,d,c){
- const b=d.basis||{},rows=b.rows||[],by=label=>rows.find(v=>v.label===label&&numeric(v.value)),money=k=>prices(k,c)
+function structure(x,d,c,test){
+ const lossFor=percent=>{
+  if(!test)return '1 万'+CUR[c]+'约少 '+prices(percent*100,c)+'。'
+  if(test.error)return '按当前条件无法试算税后差额。'
+  const difference=test.diff(-percent/100)
+  return '按现在能买的数量算，一周后卖出，比价格不变时到手'+(difference>0?'多':'少')+'约 '+prices(Math.abs(difference),c)+'。'
+ }
+ const b=d.basis||{},rows=b.rows||[],by=label=>rows.find(v=>v.label===label&&numeric(v.value))
  const stake=by('总资产中属于股东的比例'),concentration=by('十大持仓占比')
  const info=b.company||{},special=x.symbol==='0823.HK'||x.group==='reit'
  const stock=x.market!=='CR'&&!x.fund
@@ -89,7 +95,7 @@ function structure(x,d,c){
   ref=refs.coin;source=d.source.url;limit='只跟踪现货成交，未核实个人账户或托管方的偿付能力。'
  }else if(x.category==='债券'){
   title='利率和还款'
-  loss=`买到的是基金份额。借款人还不上钱，基金也会受损。${x.duration?'如果市场利率从 3% 升到 4%，按约 '+fmt(x.duration,2)+' 年的久期估算，1 万'+CUR[c]+'约少 '+money(100*x.duration)+'。':''}`
+  loss=`买到的是基金份额。借款人还不上钱，基金也会受损。${x.duration?'如果市场利率从 3% 升到 4%，按约 '+fmt(x.duration,2)+' 年的久期估算，'+lossFor(x.duration):''}`
   watch='看基金公布的久期、信用评级和逾期情况。'
   ref=refs.bonds;source=b.product?.url||d.fund?.url;limit='久期取近似值，未逐笔核实发行人还款情况。'
  }else if(x.category==='商品'){
@@ -100,7 +106,7 @@ function structure(x,d,c){
   ref=metal?d.fund?.feeUrl:refs.futures;source=d.fund?.url;limit=metal?'未核验实物存放和个人赎回条件。':'未逐笔重建期货持仓和更换合约的成本。'
  }else if(!stock){
   title='持仓集中程度'
-  loss=concentration?`前十项占 ${pct(concentration.value,1,false)}。如果它们一起跌 20%，其余不动，1 万${CUR[c]}约少 ${money(concentration.value*20)}。`:'基金间接持有多项投资。如果它们集中在同一个行业，遇到坏消息时仍可能一起跌。'
+  loss=concentration?`前十项占 ${pct(concentration.value,1,false)}。如果它们一起跌 20%，其余不动，${lossFor(concentration.value*.2)}`:'基金间接持有多项投资。如果它们集中在同一个行业，遇到坏消息时仍可能一起跌。'
   watch='看前十项占比和最大几项持仓的变化。'
   ref=refs.funds;source=concentration?.url||d.fund?.url;limit='只采用已经披露的持仓，最新调仓可能还没公布。'
  }else if(special){
@@ -120,9 +126,9 @@ function structure(x,d,c){
 export function riskAnalysis(x,d,data,t,st){
  const account=st?.account
  const c=data.currency,y=x.stats[t],env=data.policy.environment,ex=d.exposures
- const m=monthlyRecord(d,data.asOf),s=structure(x,d,c),stake=prices(account?.amount??10000,c)
+ const m=monthlyRecord(d,data.asOf),stake=prices(account?.amount??10000,c)
  const net=account&&adjustedRisk(account,x,TERM[t][5])
- const test=account&&spotScenario(account,x,7)
+ const test=account&&spotScenario(account,x,7),s=structure(x,d,c,test)
  if(account){
   if(net?.error)return taxNotice(net,x.symbol)
   m.rows=m.rows.map(r=>{
@@ -176,11 +182,11 @@ function forward(x,d,data,t,st){
  <p class="hint">用预期市盈率 ${fmt(pe)} 倍的倒数换算。预估可能修订，和财报的计算方式也可能不同。此处只用来试算，不计入评分。${external(co.url,co.asOf+' 预估来源')}</p>`:''
  if(st?.account){
   const z=a&&hurdleAfter(st.account,x,a)
-  const title=`<h3>按当前价格买入</h3><p>这项分数比较${x.symbol==='0823.HK'?text['房地产']:text[x.category]}。${esc(simpleBasis(d))}${extra}</p>${earnings}`
+  const title=`<h3>按当前价格买入</h3><p>这项分数比较${x.symbol==='0823.HK'?text['房地产']:text[x.category]}。${esc(simpleBasis(d,st.account,x))}${extra}</p>${earnings}`
   if(!z||z.error)return title+(z?taxNotice(z,x.symbol):'<p>缺少同期参考利率。</p>')
   return title+`<div class="callout"><b>${scope}后的卖出价</b>　每份卖到 <b>${prices(z.target,c)}</b>（${pct(100*z.move)}），扣掉税费后${z.interest==null?'可取回本金':'能赶上同期税后本息'}。${z.reduced!=null?'如果派息少两成，需要卖到 '+prices(z.reduced,c)+'。':''}</div>
   <div class="metrics">${metric('现在的价格',prices(x.price,c))}${metric(z.interest==null?'本金':'税后本息',prices(z.net,c))}${metric('价格不变时可取',prices(z.zero.balance,c),pct(100*z.zero.roi))}</div>
-  <p class="hint">按实际可买数量，汇率不变。${a.used?'假设每年按过去一年的金额派息，共计 '+prices(z.income,c)+'，估算时分次收款，不再买入。':'未假设派息。'}${z.interest==null?'未填利息税率，目标设为不亏本金。':'同期利息按 '+ymdSafe(rate.last)+' 的年利率 '+pct(rate.pct,2,false)+' 折算。'}这里算出追平目标所需的价格，未来股价和派息都可能变化。${external(rate.url,'利率来源')} ${a.used?external(a.url,'派息来源'):''}</p>`
+  <p class="hint">按实际可买数量，汇率不变。${z.payments?'假设过去一年的每笔派息按原币金额重复，共 '+z.payments+' 笔，税费前合计 '+prices(z.income,c)+'。每次单独扣费，分红不再买入。':'未假设派息。'}${z.interest==null?'未填利息税率，目标设为不亏本金。':'同期利息按 '+ymdSafe(rate.last)+' 的年利率 '+pct(rate.pct,2,false)+' 折算。'}这里算出追平目标所需的价格，未来股价和派息都可能变化。${external(rate.url,'利率来源')} ${z.payments?external(z.zero.legs[0].incomes.find(i=>i.url)?.url||d.source.url,'派息来源'):''}</p>`
  }
  return `<h3>按当前价格买入</h3><p>这项分数比较${x.symbol==='0823.HK'?text['房地产']:text[x.category]}。${esc(simpleBasis(d))}${extra}</p>
  ${earnings}

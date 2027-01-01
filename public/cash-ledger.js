@@ -39,7 +39,18 @@ export function cashContext(profile,tape,currency=profile.currency){
  return {t,tape,day,currency,scaleFee,home,amount,fee:t.fees}
 }
 export const accountEntry=(ctx,amount)=>ctx.scaleFee*(ctx.fee.deposit+ctx.fee.intermediary)+amount*ctx.fee.depositRate/100
-export const overhead=(ctx,days)=>ctx.scaleFee*(ctx.fee.monthly*Math.ceil(days*12/365-1e-10)+ctx.fee.annualFixed*days/365)
+// Bill each started period from the purchase anniversary. A short month
+// ends on its last day when the original day of the month does not exist.
+export function billingMonths(start,days){
+ if(!(days>0))return 0
+ if(days<=28)return 1
+ const a=new Date(start*DAY),b=new Date((start+days)*DAY)
+ const year=b.getUTCFullYear(),month=b.getUTCMonth()
+ const count=(year-a.getUTCFullYear())*12+month-a.getUTCMonth()
+ const anniversary=Math.min(a.getUTCDate(),new Date(Date.UTC(year,month+1,0)).getUTCDate())
+ return count+Number(b.getUTCDate()>anniversary)
+}
+export const overhead=(ctx,days,start=ctx.day)=>ctx.scaleFee*((ctx.fee.monthly?ctx.fee.monthly*billingMonths(start,days):0)+ctx.fee.annualFixed*days/365)
 const cap=(v,min,max)=>Math.min(max>0?max:Infinity,Math.max(min,v))
 const penny=v=>Math.round(v*100+1e-9)/100
 const upCent=v=>Math.ceil(v*100-1e-9)/100
@@ -74,8 +85,8 @@ export function dealing(ctx,x,side,value,quantity,rate,{option=false,exchangeFee
  const manual=override[option?(buy?'optionBuy':'optionSell'):(buy?'buyCharge':'sellCharge')]
  const native=value/rate
  const supplied=filled(manual)
- const commission=supplied?manual*rate:rate*(schedule.fixed+cap(native*schedule[side]/100+quantity*schedule.per,schedule.min,schedule.cap))
- const platform=(buy?schedule.buyOther:schedule.sellOther)*value/100
+ const commission=supplied?manual*rate:rate*cap(native*schedule[side]/100+quantity*schedule.per,schedule.min,schedule.cap)
+ const platform=rate*schedule.fixed+(buy?schedule.buyOther:schedule.sellOther)*value/100
  const statutory=supplied?0:option?exchangeFee:rate*tradingLevy(f,x,side,native,quantity,schedule)
  const clearing=supplied?0:quantity*rate*scale(schedule.clearing)
  const serviceTax=supplied?0:(commission+platform)*scale(schedule.serviceTax)/100
@@ -133,10 +144,11 @@ function assemble(ctx,x,tax,args){
  const deductible=k=>ctx.fee.includeTradeCosts?k.execution:k.impact
  const taxGain=(proceeds-deductible(exit))*exitHome-(value+deductible(entry))*enterHome
  const error=tax.problem||(tax.note&&payments.incomes.length?tax.note:'')||
+  (t.mode==='standard'&&events.some(e=>e.kind&&e.kind!=='income')&&!(tax.divOverride&&filled(t.overrides[x.symbol]?.withholding))?'含特殊现金分配，请核对该项预扣和补缴税率':'')||
   (![taxGain,costs,gross,saleTax,payments.paymentTax].every(Number.isFinite)?'缺少汇率或派息税率':'')
  return {error,x,tax,value,proceeds,entry,exit,quantity,gain,gross,dividends:payments.gross,collection:payments.collection,
   payoutFX:payments.fx,paymentTax:payments.paymentTax,incomes:payments.incomes,saleTax,costs,custody,interest,
-  start,end,taxGain,enterHome,exitHome,option}
+  start,end,taxGain,enterHome,exitHome,option,buyRate:args.feeRate??x.fx,sellRate:args.sellRate??args.feeRate??x.fx}
 }
 const sum=(arr,f)=>arr.reduce((a,l)=>a+f(l),0)
 export function settleAccount(ctx,legs,amount=ctx.amount,{days,transfer=true,fixed=true,strict=true}={}){
@@ -146,12 +158,13 @@ export function settleAccount(ctx,legs,amount=ctx.amount,{days,transfer=true,fix
  const tax=assessTax(ctx.t,legs)
  if(tax.error)return {error:tax.error}
  const invested=sum(legs,l=>l.value),opening=sum(legs,l=>l.entry.total)
- const duration=days??(Math.max(...legs.map(l=>l.end))-Math.min(...legs.map(l=>l.start)))
+ const first=Math.min(...legs.map(l=>l.start))
+ const duration=days??(Math.max(...legs.map(l=>l.end))-first)
  const entry=transfer?accountEntry(ctx,amount):0
  const idle=amount-invested-opening-entry
  if(strict&&idle<-Math.max(.000001,amount*1e-10))return {error:'本金不够支付买入费用'}
  const gross=sum(legs,l=>l.gross)
- const recurring=fixed?overhead(ctx,duration):0
+ const recurring=fixed?overhead(ctx,duration,first):0
  const other=transfer?ctx.fee.other*ctx.scaleFee:0
  const beforeExit=amount+gross-sum(legs,l=>l.costs)-entry-recurring-other-tax.total
  const withdrawal=transfer&&beforeExit>1e-8?ctx.fee.withdraw*ctx.scaleFee+beforeExit*ctx.fee.withdrawRate/100:0
@@ -165,7 +178,7 @@ export function settleAccount(ctx,legs,amount=ctx.amount,{days,transfer=true,fix
  const costs=sum(Object.values(fees),v=>v)
  const profit=gross-costs-tax.total,balance=amount+profit
  if(!(amount>0)||!Number.isFinite(balance))return {error:'这笔投资缺少可用的结算数据'}
- return {amount,legs,invested,opening,entry,idle:Math.abs(idle)<1e-8?0:idle,fees,costs,tax:tax.total,taxes:tax,
+ return {amount,legs,invested,opening,entry,recurring,idle:Math.abs(idle)<1e-8?0:idle,fees,costs,tax:tax.total,taxes:tax,
   dividends:sum(legs,l=>l.dividends),gain:sum(legs,l=>l.gain),gross,balance,profit,roi:profit/amount,days:duration,currency:ctx.currency}
 }
 
@@ -215,14 +228,16 @@ function heldValue(ctx,x,d,i,j,quantity){
  if(!cache){cache=new Map();valueIntegrals.set(ctx,cache)}
  let a=cache.get(x.symbol)
  if(!a){
-  a=new Float64Array(d.dates.length)
+  a={value:new Float64Array(d.dates.length),missing:new Uint32Array(d.dates.length)}
   for(let n=0;n<d.dates.length-1;n++){
    const p=d.close[n]*exchange(ctx.tape,x.ccy,ctx.currency,d.dates[n])
-   a[n+1]=a[n]+(Number.isFinite(p)?p*(d.dates[n+1]-d.dates[n]):0)
+   a.value[n+1]=a.value[n]+(p>0&&Number.isFinite(p)?p*(d.dates[n+1]-d.dates[n]):0)
+   a.missing[n+1]=a.missing[n]+Number(!(p>0&&Number.isFinite(p)))
   }
   cache.set(x.symbol,a)
  }
- return (a[j]-a[i])*quantity/(d.dates[j]-d.dates[i])
+ if(a.missing[j]!==a.missing[i])return NaN
+ return (a.value[j]-a.value[i])*quantity/(d.dates[j]-d.dates[i])
 }
 export function spotLeg(ctx,x,start,end,budget,{next=false,quantity,extra=0,synthetic=false}={}){
  const d=ctx.tape.assets[x.symbol],tax=treatment(ctx.t,x)
@@ -240,7 +255,8 @@ export function spotLeg(ctx,x,start,end,budget,{next=false,quantity,extra=0,synt
  const exit=dealing(ctx,x,'sell',proceeds,q,sell)
  const events=spotEvents(ctx,d,i,j,q)
  const mean=heldValue(ctx,x,d,i,j,q)
- return assemble(ctx,x,tax,{start:d.dates[i],end:d.dates[j],value,quantity:q,proceeds,entry,exit,events,mean,feeRate:rate})
+ if(!Number.isFinite(mean))return {x,error:'持有期间缺少汇率，暂时无法核算持仓费用'}
+ return assemble(ctx,x,tax,{start:d.dates[i],end:d.dates[j],value,quantity:q,proceeds,entry,exit,events,mean,feeRate:rate,sellRate:sell})
 }
 export function compareCash(ctx,x,start,end,amount=ctx.amount){
  const available=amount-accountEntry(ctx,amount)
@@ -261,7 +277,7 @@ export function scenarioSpot(ctx,x,{quantity,value,entry,days,move,fx=1,payouts=
  const buy=entry||dealing(ctx,x,'buy',value,quantity,x.fx,{extra})
  const exit=dealing(ctx,x,'sell',proceeds,quantity,x.fx*fx)
  return assemble(ctx,x,tax,{value,quantity,entry:buy,exit,start,end:start+days,proceeds,
-  events:payouts,mean:average,enterHome,exitHome})
+  events:payouts,mean:average,enterHome,exitHome,sellRate:x.fx*fx})
 }
 export function cashReturn(ctx,rate){
  if(!filled(ctx.t.interest)||!Number.isFinite(rate))return null
@@ -269,21 +285,38 @@ export function cashReturn(ctx,rate){
 }
 export function hurdleAfter(ctx,x,a){
  if(!a)return null
- const days=Math.round(a.years*365.25),value=ctx.amount-accountEntry(ctx,ctx.amount)
+ const anniversary=(stamp,years)=>{
+  const date=new Date(stamp*DAY),month=date.getUTCMonth()
+  date.setUTCFullYear(date.getUTCFullYear()+years)
+  if(date.getUTCMonth()!==month)date.setUTCDate(0)
+  return date.getTime()/DAY
+ }
+ const days=a.years>=1?anniversary(ctx.day,a.years)-ctx.day:Math.round(a.years*365.25)
+ const value=ctx.amount-accountEntry(ctx,ctx.amount)
  const pos=sizeOrder(ctx,x,value,x.price,x.fx)
  if(!pos)return {error:'这笔钱扣掉费用后买不到最小单位'}
  const interest=cashReturn(ctx,a.cash)
- const target=ctx.amount*(1+(interest??0)),income=pos.value*a.income
- const solve=factor=>{
-  // Approximate annual cash with the actual observed ex-date pattern.
-  const d=ctx.tape.assets[x.symbol]
-  const history=d?.events.filter(v=>v[0]>ctx.day-365&&v[0]<=ctx.day)||[]
-  const dates=history.length?history.map(v=>v[0]+365):[ctx.day+365]
-  const payouts=[]
-  if(income>0)for(let year=0;year<a.years;year++)for(const date of dates){
-   const day=Math.min(ctx.day+days,date+365*year)
-   payouts.push({day,value:income*factor/dates.length/a.years,home:ctx.home,rate:x.fx,ccy:x.ccy})
+ const target=ctx.amount*(1+(interest??0))
+ // A repeated distribution is an explicit scenario. Replay individual
+ // amounts in their own currencies, at today's fixed exchange rates.
+ const d=ctx.tape.assets[x.symbol],pattern=[]
+ if(a.years>=1){
+  if(!d)return {error:'没有可核对的现金分配记录'}
+  const since=anniversary(ctx.day,-1)
+  for(const [prior,per,kind,unit,url] of d.events){
+   if(prior<=since||prior>ctx.day)continue
+   const ccy=unit||x.ccy,rate=exchange(ctx.tape,ccy,ctx.currency,ctx.day)
+   if(!(rate>0&&Number.isFinite(rate)))return {error:'缺少分红币种汇率'}
+   for(let year=1;year<=a.years;year++){
+    const day=Math.min(ctx.day+days,Math.max(ctx.day+1,anniversary(prior,year)))
+    pattern.push({day,per,kind,ccy,url,rate,feeRate:x.fx,home:ctx.home,value:per*pos.quantity*rate})
+   }
   }
+  pattern.sort((a,b)=>a.day-b.day)
+ }
+ const income=sum(pattern,z=>z.value)
+ const solve=factor=>{
+  const payouts=pattern.map(z=>({...z,per:z.per*factor,value:z.value*factor}))
   const run=move=>settleAccount(ctx,[scenarioSpot(ctx,x,{...pos,move,days,payouts})])
   const zero=run(0)
   if(zero.error)return zero
@@ -296,7 +329,8 @@ export function hurdleAfter(ctx,x,a){
    else lo=mid
   }
   const v=run(hi)
-  return {target:x.price*(1+hi),move:hi,income,interest,zero,quantity:pos.quantity,net:v.balance}
+  if(v.error)return v
+  return {target:x.price*(1+hi),move:hi,income,payments:payouts.length,interest,zero,quantity:pos.quantity,net:v.balance}
  }
  const z=solve(1)
  if(!z.error&&income>0)z.reduced=solve(.8).target
@@ -314,7 +348,7 @@ export function optionAccount(ctx){
 }
 export function optionPosition(account,q,raw,quantity=q.min,rate=null,{start,extra=0}={}){
  const a=optionAccount(account)
- const x={symbol:q.listed?q.asset:q.asset+'-USD',market:q.listed?q.market:'CR',ccy:q.ccy||'USD',fund:false}
+ const x={symbol:q.listed?q.asset:q.asset+'-USD',market:q.listed?q.market:'CR',ccy:q.ccy||'USD',fund:!!q.fund}
  const tax=treatment(a.t,x,true)
  if(tax.problem)return {error:tax.problem,x}
  rate??=a.rates[x.ccy]
@@ -335,7 +369,7 @@ export function optionPosition(account,q,raw,quantity=q.min,rate=null,{start,ext
  const cost=value+entry.total,carry=custody+interest
  // For the minimum-ticket comparison pre-fund the known holding charges.
  // The portfolio engine shares its own deposit, withdrawal and overhead.
- const standalone=(cost+carry+overhead(a,days)+a.scaleFee*a.fee.other+accountEntry(a,0))/(1-a.fee.depositRate/100)
+ const standalone=(cost+carry+overhead(a,days,start)+a.scaleFee*a.fee.other+accountEntry(a,0))/(1-a.fee.depositRate/100)
  if(!Number.isFinite(standalone)||standalone<=0)return {error:'请核对入金费和期权价格',x}
  return {a,q,x,tax,quantity,rate,value,entry,start,days,cost,carry,standalone}
 }
@@ -381,7 +415,7 @@ export function optionLeg(p,raw,{fx=1,exitHome}={}){
  const proceed=gross>0&&(automatic||gross>charge.total)
  const exit=proceed?charge:zero(),proceeds=proceed?gross:0
  const result=assemble(a,x,tax,{start,end:start+days,value,entry,exit,proceeds,quantity,option:true,
-  mean:value,feeRate:p.rate,enterHome:a.home,exitHome:exitHome??a.home})
+  mean:value,feeRate:p.rate,sellRate:rate,enterHome:a.home,exitHome:exitHome??a.home})
  if(!result.error){
   result.exercised=proceed;result.intrinsic=gross
   if(proceed&&!automatic&&a.fee.physical&&tax.sourceSale){

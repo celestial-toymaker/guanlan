@@ -50,7 +50,7 @@ export function taxStrip(st){
  const a=st.account
  const active=!!a
  const header=st.taxIssue?'税后试算不可用':active?'税后净回报':'统一榜 · 未计个人税'
- const status=st.taxIssue?esc(st.taxIssue):active?`${esc(st.tax.region)} · ${prices(a.amount,st.cur,amountDigits(st.cur))}<span class="txWide"> · 已计交易、持有和转账费用</span>`:
+ const status=st.taxIssue?esc(st.taxIssue):active?`${esc(st.tax.region)} · ${prices(a.amount,st.cur,amountDigits(st.cur))}<span class="txWide"> · 按已设置的税费试算</span>`:
  '<span class="txWide">填入本金、税率和券商收费，按到手金额比较。</span>'
  return `<div class="taxStrip ${active?'active':''}"><div class="wrap between"><div><b>${header}</b><span>${status}</span></div>
  <div class="flex">${st.tax?'<button type="button" data-do="taxOff">恢复统一榜</button>':''}<button data-do="tax" type="button" class="txEdit">${st.tax?'调整税费':'设置税费'}</button></div></div></div>`
@@ -133,10 +133,10 @@ function funding(t){
   n('withdraw','出金固定费',true),n('withdrawRate','出金按金额收取'),n('other','其他一次性费用',true)),
   '一份组合只收一次。出金比例按税费扣完后可取的金额算。转仓、网络转账等固定费用可合并填入其他费用。')+
  group('换汇',yes('fees.chargeFX','跨币种交易时换汇',f.chargeFX)+grid(n('buyFX','买入换汇成本'),n('sellFX','卖出换回成本'),n('payoutFX','分红换回成本'),n('fxFixed','每次固定费用',true),n('fxMin','每次按比例收费下限',true)),
- '换汇成本包括汇率加价及按比例收取的手续费。按每笔买卖、每次分红折回当前计价货币，已有外币且不换汇时取消勾选。')+
+ `本金和转账固定费按 ${t.currency} 填写。切换计价货币后，改用新币种出入金，换汇费会重新计算。换汇成本包括汇率加价及按比例收取的手续费。按每笔买卖、每次分红折回当前计价货币，已有外币且不换汇时取消勾选。`)+
  group('持续收费',grid(n('annual','账户管理费 · 每年'),n('monthly','每月固定费用',true),n('annualFixed','年费 · 按天分摊',true),
   n('borrowed','投入中借款占比'),n('finance','融资年利率')),
- '管理费按持仓市值计，月费按每 365 天 12 期向上取整。借款只用于估计利息，不增加可投资金额。')+
+ '管理费按持仓市值计，从买入日到下月同一天算一个月，不足一个月也按一期收。遇到没有对应日期的月份按月末算。借款只用于估计利息，不增加可投资金额。')+
  yes('fees.includeTradeCosts','允许把直接交易费用计入买卖成本，减少应税收益',f.includeTradeCosts)
 }
 function single(t,assets,s){
@@ -189,7 +189,7 @@ export function openTax(ctx,asset=''){
   const main=!region?`<p class="txExplain">选择地区后会列出常见个人账户的算法。可以按券商的扣款记录修改。暂不设置时，继续看未计个人税的统一榜。</p>`:
    tab==='account'?accountFields(t,region):tab==='orders'?orders(t,venue):tab==='bank'?funding(t):single(t,st.data.assets,symbol)
   $('#taxContent').innerHTML=`${top}<div class="tabs txTabs" role="group" aria-label="税费设置分类">${Object.entries(labels).map(([key,name])=>`<button type="button" data-tab="${key}" aria-pressed="${tab===key}" ${region?'':'disabled'}>${name}</button>`).join('')}</div>${main}`
-  $('#taxBar').innerHTML=`<div>${yes('remember','在这台设备上记住设置',remember)}${note('个人资料在浏览器内计算。费率留为 0 表示不收这项费用。')}</div>
+  $('#taxBar').innerHTML=`<div>${yes('remember','在这台设备上记住设置',remember)}${note('个人资料只在浏览器内计算。券商自定的费用默认填 0，请按账单改写。')}</div>
    <div class="flex">${st.tax?btn('taxOff','恢复统一榜','','ghost'):''}<button class="btn primary" type="submit" ${region?'':'disabled'}>按税后净回报比较</button></div>`
   dialog.scrollTop=0
  }

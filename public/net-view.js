@@ -3,7 +3,7 @@
 import {TERM,prices,fmt,esc,pct,positive,day,minus,kv,external,metric,btn,amountDigits,tag,std} from './base.js'
 import {compareCash,lastAt,spotLeg,settleAccount,toDay,accountEntry,sizeOrder,scenarioSpot,cashReturn} from './cash-ledger.js'
 const ranks=new WeakMap(),paths=new WeakMap()
-export const feeNames={funding:'入金与汇款',broker:'佣金及账单收费',clearing:'额外清算与监管费',serviceTax:'佣金及平台费附加税',platform:'交易附加费',levies:'市场税费及交割费',impact:'价差和滑点',fx:'换汇费用',custody:'持有与托管',interest:'融资利息',collection:'分红收取费',other:'其他费用',withdrawal:'出金'}
+export const feeNames={funding:'入金与汇款',broker:'佣金及账单收费',clearing:'额外清算与监管费',serviceTax:'佣金及平台费附加税',platform:'平台及交易附加费',levies:'市场税费及交割费',impact:'价差和滑点',fx:'换汇费用',custody:'持有与托管',interest:'融资利息',collection:'分红收取费',other:'其他费用',withdrawal:'出金'}
 export function netRanks(st,term=st.term){
  if(!st.account)return null
  let cache=ranks.get(st.account)
@@ -63,6 +63,56 @@ export function netBrief(v,c,s){
  if(v.error)return taxNotice(v,s)
  return `<div class="netBrief"><div class="between"><small>税后可取</small><b>${prices(v.balance,c)}</b></div><div class="between"><span>费用 ${prices(v.costs,c)} · 税款 ${prices(v.tax,c)}</span><b class="${positive(v.profit)}">${pct(100*v.roi)}</b></div></div>`
 }
+// A second view of the ledger, in cash-flow order. Deposits and idle
+// funds enter exactly once. Tax still owed is reserved only at the end.
+export function cashFlows(v){
+ if(!v?.taxes||v.error)return []
+ const flows=[]
+ const add=(date,event,symbol,amount,cost=0,tax=0,unit='',fx=0,parts={})=>{
+  flows.push({date,event,symbol,amount,cost,tax,unit,fx,native:fx>0?amount/fx:null,parts})
+ }
+ add('开始','准备本金','',v.amount)
+ if(v.entry)add('入金','入金和汇款','',0,v.entry)
+ const legs=v.legs
+ for(const l of legs){
+  const {x,option}=l
+  add(day(l.start),option?'支付权利金':'买入',x.symbol,-l.value,l.entry.total,0,x.ccy,l.buyRate,l.entry)
+  for(const z of l.incomes)add(day(z.day),'现金分配',x.symbol,z.gross,z.charge+z.fx,z.withheld,z.ccy,z.rate,{fx:z.fx,collection:z.charge})
+  add(day(l.end),option?l.exercised?'期权交收':'到期未行权':'卖出',x.symbol,l.proceeds,l.exit.total,l.saleTax,x.ccy,l.sellRate,l.exit)
+ }
+ const head=flows.splice(0,v.entry?2:1)
+ // JS sort is stable. A same-day dividend precedes the sale of its shares.
+ flows.sort((a,b)=>a.date.localeCompare(b.date))
+ flows.unshift(...head)
+ const f=v.fees,t=v.taxes
+ if(f.custody||f.interest)add('持有期合计','托管、账户费和利息','',0,f.custody+f.interest,0,'',0,{custody:f.custody,interest:f.interest})
+ if(t.dividend||t.capital)add('结算','预留应补税款','',0,0,t.dividend+t.capital)
+ if(f.other)add('结算','其他一次性费用','',0,f.other)
+ add('出金','扣去出金费后可取','',0,f.withdrawal)
+ let balance=0
+ for(const line of flows){
+  const delta=line.amount-line.cost-line.tax
+  balance+=delta
+  line.delta=delta
+  line.balance=Math.abs(balance)<1e-8?0:balance
+ }
+ return flows
+}
+const flowParts={commission:'佣金及账单收费',platform:'平台等费用',clearing:'清算',serviceTax:'附加税',statutory:'市场税费及交割费',impact:'价差和滑点',addon:'附加交易费',fx:'换汇费',collection:'收息费用',custody:'账户和托管费',interest:'融资利息'}
+export function cashFlowCSV(v){
+ const header=['日期或阶段','资金变动','代码','本金币种','交易币种','交易币种原额','每单位折算率','折算收支','费用合计','预扣及补税','现金增减','现金余额',...Object.values(flowParts)]
+ return [header,...cashFlows(v).map(z=>[z.date,z.event,z.symbol,v.currency,z.unit,z.native,z.fx||'',z.amount,z.cost,z.tax,z.delta,z.balance,...Object.keys(flowParts).map(k=>z.parts[k]||0)].map(x=>Number.isFinite(x)?+x.toFixed(10):x??''))]
+}
+function movementPanel(v,s){
+ const money=n=>prices(n,v.currency,Math.abs(n)>0&&Math.abs(n)<10**-amountDigits(v.currency)?4:amountDigits(v.currency))
+ const render=n=>n?money(n):'—'
+ const download=v.from&&s&&v.rank?btn('cashCSV','导出资金流水','download','ghost'):''
+ const single=v.legs.length===1
+ const data=cashFlows(v).map(z=>[esc(z.date),esc(z.event)+(single||!z.symbol?'':' · '+esc(z.symbol)),render(z.amount),render(z.cost),render(z.tax),money(z.balance)])
+ return `<div class="between"><h4>从本金到实际可取 · ${esc(v.currency)}</h4>${download}</div>
+ ${table(['日期或阶段','项目','收支','费用','税款','现金余额'],data)}
+ <p class="hint">每行余额只算现金，不含还没卖出的持仓。持有费和补税合并列在出金前。金额显示时四舍五入，合计用原值。${download?'导出表另列原币金额、汇率和各笔收费。':''}</p>`
+}
 export function netStatement(v,s='',title='税后到手',extra=''){
  if(!v)return ''
  if(v.error)return taxNotice(v,s)
@@ -74,16 +124,18 @@ export function netStatement(v,s='',title='税后到手',extra=''){
  const scale=bars.reduce((a,b)=>a+b[1],0)
  return `<div class="netStatement">
  <div class="between"><h3>${title}</h3>${btn('tax',s?'单项修正':'调整税费','','ghost',s?`data-sym="${esc(s)}"`:'')}</div>
- <div class="metrics">${metric(v.balance<0?'还需补足':'可取回',fmtMoney(Math.abs(v.balance)),'含未投入的现金')}${metric('净盈亏',fmtMoney(v.profit),pct(v.roi*100),positive(v.profit))}
- ${metric('过程费用',fmtMoney(v.costs),'从入金到出金')}${metric('税款合计',fmtMoney(v.tax),'含股息预扣')}</div>
+ <div class="metrics">${metric(v.balance<0?'还需补足':'可取回',fmtMoney(Math.abs(v.balance)),v.idle>0?'含未投入的现金':'结清税费后')}${metric('净盈亏',fmtMoney(v.profit),pct(v.roi*100),positive(v.profit))}
+ ${metric('过程费用',fmtMoney(v.costs),'从入金到出金')}${metric('税款合计',fmtMoney(v.tax),t.withheld>0?(t.prepaid>0?'含分红和卖出预扣':'含分红预扣'):t.prepaid>0?'含卖出预扣':v.tax>0?'预计还需缴纳':'按账户条件试算')}</div>
  ${scale>0?`<div class="cashBar" aria-hidden="true">${bars.map(([,z,k])=>`<i style="width:${100*z/scale}%;background:${k}"></i>`).join('')}</div>`:''}
- <p class="hint">${v.from?esc(v.from)+' 买入，'+esc(v.to)+' 卖出。':''}本金 ${fmtMoney(v.amount)}，${legs.length===1?`买入 ${fmt(legs[0].quantity,Number.isInteger(legs[0].quantity)?0:8)} ${legs[0].option?'份合约':legs[0].x.market==='CR'?'单位':'股或份'}，`:''}扣费前盈亏 ${fmtMoney(v.gross)}。${extra}</p>
+ <p class="hint">${v.from?esc(v.from)+' 买入，'+esc(v.to)+' 卖出。':''}本金 ${fmtMoney(v.amount)}，${legs.length===1?`买入 ${fmt(legs[0].quantity,Number.isInteger(legs[0].quantity)?0:8)} ${legs[0].option?'份合约':legs[0].x.market==='CR'?'单位':legs[0].x.fund?'份':'股'}，`:''}扣费前盈亏 ${fmtMoney(v.gross)}。${extra}</p>
  <details><summary>查看逐项费用和税款</summary>
+ ${movementPanel(v,s)}
+ <h4>费用和税款合计</h4>
  <div class="txBreak"><div>${kv('起始本金',fmtMoney(v.amount))}${kv('成交金额',fmtMoney(v.invested))}${kv('买入及入金费用',fmtMoney(v.opening+v.entry))}${kv('剩余现金',fmtMoney(v.idle))}${kv('卖出或结算差价',fmtMoney(v.gain))}${kv('现金分配',fmtMoney(v.dividends))}
  ${kv('扣费前盈亏',fmtMoney(v.gross))}</div><div>${costs}${kv('过程费用合计',fmtMoney(v.costs))}
  ${kv('派息预扣',fmtMoney(t.withheld))}${kv('卖出已预扣',fmtMoney(t.prepaid))}${kv('分红还需缴税',fmtMoney(t.dividend))}${kv('卖出还需缴税',fmtMoney(t.capital))}${kv('税款合计',fmtMoney(t.total))}
- ${kv('可取现金',fmtMoney(v.balance))}</div></div>
- <p class="hint">买入和入金费用已经包含在过程费用合计中。税款按纳税年度算，预扣部分不重复缴。${t.credit>0?'本地应缴税款已减少约 '+fmtMoney(t.credit)+'。':''}${legs.some(l=>l.x.fund)?'基金自身费用已反映在价格里。':''}${legs.some(l=>l.option)?'期权按卖方报价买入，未再扣一次买卖差价。':''}</p>
+ ${kv(v.balance<0?'还需补足':'可取现金',fmtMoney(Math.abs(v.balance)))}</div></div>
+ <p class="hint">买入和入金费用已经包含在过程费用合计中。税款按纳税年度算，预扣部分不重复缴。${t.credit>0?'算上已预扣的部分，当地还需缴纳 '+fmtMoney(t.dividend+t.capital)+'。':''}${legs.some(l=>l.x.fund)?'基金自身费用已反映在价格里。':''}${legs.some(l=>l.option)?'期权按卖方报价买入，未再扣一次买卖差价。':''}</p>
  ${t.yearly.length?`<h4>按计税币种列示 · ${t.yearly[0].home}</h4>${table(['年度起始年','计税收益','分配收入','已用免税额','抵扣前税额','预扣抵减'],t.yearly.map(y=>[y.year,...[y.base,y.income,y.used,y.gainTax+y.divTax,y.credit].map(v=>fmt(v))]))}`:''}
  ${divs.length?`<h4>逐笔现金分配</h4>${table(['除息日','资产','每股分配','折算金额','预扣','收息与换汇费'],divs.map(d=>[d.url?external(d.url,day(d.day)):day(d.day),esc(d.symbol),fmt(d.per,6)+' '+d.ccy,fmtMoney(d.value),fmtMoney(d.withheld),fmtMoney(d.charge+d.fx)]))}
  <p class="hint">按除息日确认现金并用当日或之前最近的汇率折算，分红不再买入。银行的入账日期和汇价可能不同。分红补税按上表汇总。</p>`:''}
@@ -142,7 +194,7 @@ export function netDrawdown(st,x){
  const a=adjustedRisk(st.account,x,TERM[st.term][5])
  if(a.error)return ''
  const m=n=>prices(n,st.cur)
- return `<h3>按当天卖出能取回的钱计算</h3><p>${a.top}的 ${m(a.peak)} 到 ${a.bottom} 降至 <b>${m(a.low)}</b>，少了 ${m(a.peak-a.low)}。${a.recover?'在 '+a.recover+' 回到此前高点。':'到最近一次收盘仍未回到此前高点。'}</p>
+ return `<h3>按当天卖出能取回的钱计算</h3><p>${a.top} 的 ${m(a.peak)} 到 ${a.bottom} 降至 <b>${m(a.low)}</b>，少了 ${m(a.peak-a.low)}。${a.recover?'在 '+a.recover+' 回到此前高点。':'到最近一次收盘仍未回到此前高点。'}</p>
  <div class="metrics">${metric('最大跌幅',pct(a.dd),TERM[st.term][3],'loss')}${metric('年化波动',pct(a.vol,2,false),'按税后余额变化计算')}${metric('一天最多减少',m(a.worst),'净额变动','loss')}${metric('一天最多增加',m(a.best),'净额变动',positive(a.best))}</div>`
 }
 export function netBench(st,s){
@@ -205,10 +257,18 @@ export function trialPanel(st,x,d,t){
 export function spotScenario(ctx,x,days=1){
  const pos=sizeOrder(ctx,x,ctx.amount-accountEntry(ctx,ctx.amount),x.price,x.fx)
  if(!pos)return {error:'扣掉费用后，买不到最小交易单位'}
- const run=(move=0,fx=1)=>settleAccount(ctx,[scenarioSpot(ctx,x,{...pos,move,fx,days})])
+ const run=(move=0,fx=1)=>settleAccount(ctx,[scenarioSpot(ctx,x,{...pos,move,fx,days,
+  exitHome:ctx.t.home===x.ccy&&ctx.currency!==x.ccy?ctx.home/fx:ctx.home})])
  const base=run()
  if(base.error)return base
  return {base,pos,run,diff:(move,fx=1)=>run(move,fx).balance-base.balance}
+}
+
+export function embeddedCost(ctx,x){
+ if(!Number.isFinite(x.fee))return '基金费率暂缺。'
+ const pos=sizeOrder(ctx,x,ctx.amount-accountEntry(ctx,ctx.amount),x.price,x.fx)
+ const rate=pct(x.fee,3,false)
+ return (pos?`按当前能买的 ${fmt(pos.quantity,0)} 份算，若平均市值为 ${prices(pos.value,ctx.currency)}，一年 ${rate} 的基金费用约 ${prices(pos.value*x.fee/100,ctx.currency)}。`:'基金年费率为 '+rate+'。')+'费用已从基金净值中扣除，账户不再扣一次。'
 }
 
 export function optionNote(a){
