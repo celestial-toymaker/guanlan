@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import company_data
 import product_data
 import fund_data
+import facts
 from source_status import report_missing, read_missing, PREFIX
 import server
 import cash_events
@@ -134,6 +135,74 @@ def verify_partial_profiles():
             assert read_missing(out.getvalue(),server.LISTED)=={label:[symbol]}
 
 
+def verify_annual_transition():
+    def doc(cik, form, period, filed):
+        values = [dict(form=form, accn=str(cik)+'-a', end=period, filed=filed, val=150)]
+        if form=='10-K':
+            end=dt.date.fromisoformat(period)
+            values.append(dict(values[0], end=end.replace(year=end.year-1).isoformat(), val=100))
+        return dict(cik=str(cik).zfill(10), entityName=str(cik),
+                    facts={'dei':{}, 'us-gaap':{'Assets':{'units':{'USD':values}}}})
+    q=doc(2115436,'10-Q','2026-09-30','2026-11-02')
+    prior=doc(34088,'10-K','2025-12-31','2026-02-18')
+    docs={34088:prior,2115436:q}
+    seen=[]
+    def read(url):
+        code=int(Path(url).stem[3:])
+        seen.append(code)
+        return docs[code]
+    class AsOf(dt.date):
+        @classmethod
+        def today(cls):
+            return cls(2027,3,1)
+    with patch.object(facts.dt,'date',AsOf),patch.object(facts.time,'sleep'):
+        old,hist=facts.annual_report('XOM',2115436,read)
+        assert seen==[2115436,34088] and old['filing']=='2026-02-18'
+        assert old['source'].endswith('CIK0000034088.json') and hist[0]['period']=='2025-12-31'
+        seen.clear()
+        docs[2115436]=doc(2115436,'10-K','2026-12-31','2027-02-22')
+        new,all_years=facts.annual_report('XOM',2115436,read,hist)
+        assert seen==[2115436] and new['filing']=='2027-02-22'
+        assert [r['period'] for r in all_years]==['2025-12-31','2026-12-31']
+        for bad in (prior,doc(2115436,'8-K','2026-06-30','2026-07-01')):
+            docs[2115436]=bad
+            try:
+                facts.annual_report('XOM',2115436,read,hist)
+            except ValueError:
+                continue
+            raise AssertionError('Invalid or unidentified issuer accepted')
+        docs[2115436]=q
+        try:
+            facts.annual_report('OTHER',2115436,read)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError('A quarterly report replaced an annual report')
+
+
+def verify_deferred_holdings():
+    products={s: ('https://example.invalid/'+s, .12) for s in ('MTUM','USMV')}
+    old=dict(asOf='2026-12-01',holdings=[['OLD','Earlier',2.0]],fee=.10,feeSource='iShares')
+    counts=Counter()
+    def get(url,key):
+        counts[key]+=1
+        if key=='MTUM.csv' and counts[key]==1:
+            raise fund_data.URLError(fund_data.socket.gaierror('temporary DNS failure'))
+        if key=='USMV.csv':
+            raise ValueError('bad file')
+        return b''
+    with tempfile.TemporaryDirectory() as folder:
+        p=Path(folder)/'funds.json'
+        p.write_text(json.dumps(dict.fromkeys(products,old)))
+        missing={}
+        with patch.object(fund_data,'Fetcher',return_value=get),patch.object(fund_data,'catalog',return_value=products), \
+             patch.object(fund_data,'blackrock',return_value=('2026-12-29',[['TEST','Example',1.0]])),redirect_stdout(StringIO()):
+            values=fund_data.update(p,requested=tuple(products),missing=missing)
+        assert counts=={'ishareslist':1,'MTUM.csv':2,'USMV.csv':1}
+        assert values['MTUM']['asOf']=='2026-12-29' and values['USMV']['asOf']==old['asOf']
+        assert missing=={'holdings':['USMV']}
+
+
 def verify_cash_events():
     day = 1000000000
     src = {'events': {'dividends': {'a': {'amount': .3, 'date': day}, 'b': {'amount': .12, 'date': day+40}},
@@ -161,6 +230,9 @@ def verify_cash_events():
 
 
 if __name__ == '__main__':
+    verify_annual_transition()
+    verify_deferred_holdings()
+    print('Verified issuer changes, dated annual history and targeted recovery of holdings.')
     verify_cash_events()
     verify_sources('完成')
     verify_sources('部分来源未更新')

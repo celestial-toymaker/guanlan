@@ -35,6 +35,8 @@ def extract(d, url, s):
         items=group.get(tag,{}).get('units',{}).get(usd,[])
         return sorted([v for v in items if v['form'] in (['10-K','10-K/A'] if annual else ['10-Q','10-K','10-Q/A','10-K/A']) and v.get('end') and v['filed']<=dt.date.today().isoformat()],key=lambda v:(v['end'],v['filed']),reverse=True)
     assets=values('Assets')
+    if not assets:
+        raise ValueError('No published annual balance sheet')
     end=assets[0]['end']
     year=dt.date.fromisoformat(end)
     prior=next((e for e in assets if 340<=(year-dt.date.fromisoformat(e['end'])).days<=390),None)
@@ -58,6 +60,48 @@ def extract(d, url, s):
                 profitability=op/avg*100 if avg and op is not None else None,
                 roe=net/avg*100 if avg and net is not None else None,
                 growth=(assets[0]['val']/prior['val']-1)*100 if prior and prior['val']>0 else None)
+# EMHC became the listed parent on 2026-07-01, one share for one share.
+# https://www.sec.gov/Archives/edgar/data/2115436/000211543626000020/R9.htm
+# Use an issuer-specific bridge only until its first annual report. Never
+# label the predecessor's accounts with the new company's filing date.
+PREDECESSORS={('XOM',2115436):(34088,'2026-07-01')}
+
+def annual_report(symbol,cik,fetch,previous=()):
+    def read(code):
+        url=f'https://data.sec.gov/api/xbrl/companyfacts/CIK{code:010d}.json'
+        doc=fetch(url)
+        if int(doc['cik'])!=code:
+            raise ValueError('CIK mismatch')
+        return doc,url
+
+    code=int(cik)
+    doc,url=read(code)
+    transition=PREDECESSORS.get((symbol,code))
+    if transition:
+        former,cutover=transition
+        assets=doc['facts']['us-gaap']['Assets']['units']['USD']
+        if not any(v.get('form') in ('10-K','10-K/A') for v in assets):
+            # A failed or empty feed must still be reported as missing.
+            if not any(v.get('form') in ('10-Q','10-Q/A') and v.get('end') and
+                       cutover<=v.get('filed','')<=dt.date.today().isoformat() for v in assets):
+                raise ValueError('No filings from the successor')
+            time.sleep(.5)
+            doc,url=read(former)
+            annual=extract(doc,url,symbol)
+            if max(annual['period'],annual['filing'])>=cutover:
+                raise ValueError('Predecessor reported after the transition')
+            print(symbol,'annual filing from predecessor',former,annual['filing'],flush=True)
+            return annual,[v for v in filed_history(doc) if v['filed']<cutover]
+    annual=extract(doc,url,symbol)
+    entries=filed_history(doc)
+    if transition:
+        # Keep historical observations for the earlier issuer when new
+        # filings arrive. An accession only enters the history once.
+        old={v['acc']:v for v in previous if v['filed']<cutover}
+        old.update({v['acc']:v for v in entries})
+        entries=sorted(old.values(),key=lambda v:(v['filed'],v['acc']))
+    return annual,entries
+
 if __name__=='__main__':
     ciks=json.loads((ROOT/'ciks.json').read_text())
     out=ROOT/'store'/'fundamentals.json'
@@ -65,19 +109,17 @@ if __name__=='__main__':
     archive=ROOT/'store'/'annual_filings.json'
     history=json.loads(archive.read_text()) if archive.exists() else {}
     session=requests.Session()
+    def fetch(url):
+        r=session.get(url,timeout=(6,25),headers={'User-Agent':os.environ.get('SEC_USER_AGENT','Vista asset research (local individual) financial results viewer'),'Accept-Encoding':'gzip, deflate'})
+        r.raise_for_status()
+        return r.json()
     pending=set(ciks)
     for symbol,cik in ciks.items():
-        url=f'https://data.sec.gov/api/xbrl/companyfacts/CIK{int(cik):010d}.json'
         try:
-            r=session.get(url,timeout=(6,25),headers={'User-Agent':os.environ.get('SEC_USER_AGENT','Vista asset research (local individual) financial results viewer'),'Accept-Encoding':'gzip, deflate'})
-            r.raise_for_status()
-            doc=r.json()
-            if int(doc['cik'])!=int(cik):raise ValueError('CIK mismatch')
-            entries=filed_history(doc)
+            x,entries=annual_report(symbol,cik,fetch,history.get(symbol,()))
             if entries:
                 history[symbol]=entries
                 save(archive,history)
-            x=extract(doc,url,symbol)
             data[symbol]=x
             save(out,data)
             pending.discard(symbol)

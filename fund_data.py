@@ -428,7 +428,7 @@ class Fetcher:
         return data
 
 
-def refresh(symbol, prev, products, is_bond, is_commodity, get, *, received=None):
+def refresh(symbol, prev, products, is_bond, is_commodity, get, *, received=None, retry=None):
     obj = dict(prev or {'asOf': None, 'source': None, 'url': None, 'fee': None,
                         'holdings': [], 'feeUrl': None, 'scope': 'none', 'coverage': None})
     lower = symbol.lower()
@@ -520,6 +520,12 @@ def refresh(symbol, prev, products, is_bond, is_commodity, get, *, received=None
             if received is not None and visible:
                 received.add('holdings')
         except Exception as exc:
+            # A successful catalogue response may be followed by a brief
+            # DNS outage. Retry only those holdings, never an HTTP denial,
+            # a malformed file, or an older disclosure.
+            if (retry is not None and symbol in products and not isinstance(exc, HTTPError)
+                    and isinstance(getattr(exc, 'reason', exc), socket.gaierror)):
+                retry.add(symbol)
             errors.append('holdings: ' + str(exc))
     if errors:
         print(symbol, ' | '.join(errors), flush=True)
@@ -565,6 +571,7 @@ def check(path=OUT, requested=None):
 
 def update(path=OUT, fixtures=None, requested=None, *, missing=None):
     assets, symbols = universe(requested)
+    deadline = time.monotonic() + 540
     get = Fetcher(fixtures)
     prior = json.loads(path.read_text(encoding='utf-8')) if path.is_file() else {}
     try:
@@ -573,21 +580,29 @@ def update(path=OUT, fixtures=None, requested=None, *, missing=None):
         print('iShares list unavailable', err, flush=True)
         products = {}
     def run(t):
-        received = set()
+        received, retry = set(), set()
         if t not in products and prior.get(t, {}).get('feeSource') == 'iShares':
-            return t, prior[t], received
+            return prior[t], received, False
         item = refresh(t, prior.get(t), products, t in assets['bond'], t in assets['commodity'],
-                       get, received=received)
-        return t, item, received
-    results = {}
+                       get, received=received, retry=retry)
+        return item, received, bool(retry)
+    selected = [x for x in symbols if not requested or x in requested]
     with ThreadPoolExecutor(4) as pool:
-        for ticker, item, received in pool.map(run, [x for x in symbols if not requested or x in requested]):
-            results[ticker] = item
-            if missing is not None:
-                if 'fees' not in received:
-                    missing.setdefault('fees', []).append(ticker)
-                if 'holdings' not in received and ticker not in assets['commodity']:
-                    missing.setdefault('holdings', []).append(ticker)
+        records = dict(zip(selected, pool.map(run, selected)))
+        # A single later pass leaves headroom for the outer job timeout.
+        pending = [t for t in selected if records[t][2]]
+        def recover(t):
+            return run(t) if time.monotonic() < deadline else records[t]
+        if pending:
+            records.update(zip(pending, pool.map(recover, pending)))
+    results = {}
+    for ticker, (item, received, _) in records.items():
+        results[ticker] = item
+        if missing is not None:
+            if 'fees' not in received:
+                missing.setdefault('fees', []).append(ticker)
+            if 'holdings' not in received and ticker not in assets['commodity']:
+                missing.setdefault('holdings', []).append(ticker)
     match_treasuries(results, results.get('AGG', prior.get('AGG', {})))
     prior.update(results)
     current = {s: prior[s] for s in symbols if s in prior}
